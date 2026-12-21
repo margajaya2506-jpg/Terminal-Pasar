@@ -1,0 +1,87 @@
+"use client";
+
+import { Eye, EyeOff, X } from "lucide-react";
+import { Badge } from "@/components/ui/Badge";
+import type { OhlcBar } from "@/data/types";
+import { cn } from "@/lib/cn";
+import { formatCompact, formatPct, formatPrice, trendClass } from "@/lib/format";
+
+export interface LegendChip {
+  id: string;
+  label: string;
+  color?: string;
+  hidden?: boolean;
+  /** Tanpa aksi sembunyikan (mis. preview). */
+  static?: boolean;
+  note?: string;
+  onToggle?: () => void;
+  onRemove?: () => void;
+}
+
+interface ChartLegendProps {
+  symbol: string;
+  interval: string;
+  decimals: number;
+  status: "live" | "mock" | null;
+  loading: boolean;
+  bar: OhlcBar | null;
+  prevClose: number | null;
+  chips: LegendChip[];
+}
+
+/** Legend mengambang kiri atas: SYMBOL · INTERVAL, status, OHLCV & %Chg (ikut crosshair), chip aktif. */
+export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips }: ChartLegendProps) {
+  const fmt = (v: number) => formatPrice({ decimals }, v);
+  const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
+  return (
+    <div className="pointer-events-none absolute top-2 left-3 z-20 max-w-[calc(100%-6rem)] space-y-1 text-[11px]" data-testid="chart-legend">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="num font-semibold text-fg">{symbol}</span>
+        <span className="text-subtle">·</span>
+        <span className="num text-muted">{interval}</span>
+        {status && <Badge tone={status === "live" ? "up" : "neutral"}>{status === "live" ? "LIVE" : "MOCK"}</Badge>}
+        {loading && <span className="text-subtle">memuat…</span>}
+      </div>
+      {bar ? (
+        <div className="num flex flex-wrap gap-x-2 text-muted" data-testid="chart-ohlc">
+          <span>O <span className="text-fg">{fmt(bar.open)}</span></span>
+          <span>H <span className="text-fg">{fmt(bar.high)}</span></span>
+          <span>L <span className="text-fg">{fmt(bar.low)}</span></span>
+          <span>C <span className={trendClass(bar.close - bar.open)}>{fmt(bar.close)}</span></span>
+          <span>Vol <span className="text-fg">{formatCompact(bar.volume)}</span></span>
+          {chg !== null && <span className={trendClass(chg)}>{formatPct(chg)}</span>}
+        </div>
+      ) : (
+        !loading && <div className="text-subtle">Tidak ada data untuk rentang ini.</div>
+      )}
+      {chips.length > 0 && (
+        <div className="pointer-events-auto flex flex-wrap gap-1" data-testid="legend-chips">
+          {chips.map((c) => (
+            <span
+              key={c.id}
+              className={cn(
+                "flex items-center gap-1 rounded-sm border border-line bg-panel/90 px-1.5 py-px text-[10px] text-fg backdrop-blur-sm",
+                c.hidden && "opacity-50",
+              )}
+              title={c.note}
+            >
+              {c.color && <span className="h-2 w-2 rounded-full" style={{ background: c.color }} />}
+              <span className="num">{c.label}</span>
+              {c.note && <span className="text-subtle">{c.note}</span>}
+              {!c.static && c.onToggle && (
+                <button type="button" onClick={c.onToggle} aria-label={`${c.hidden ? "Tampilkan" : "Sembunyikan"} ${c.label}`} className="text-subtle hover:text-fg">
+                  {c.hidden ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                </button>
+              )}
+              {c.onRemove && (
+                <button type="button" onClick={c.onRemove} aria-label={`Hapus ${c.label}`} className="text-subtle hover:text-down">
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

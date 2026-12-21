@@ -1,0 +1,209 @@
+# Terminal Pasar
+
+Terminal riset pasar lintas aset: IDX, US Equities, Crypto, Commodities, FX, Macro, dan Gov Bonds.
+Nama aplikasi bisa diganti di `src/config/app.config.ts` (`name`, `shortName`).
+
+> Alat riset kuantitatif untuk edukasi, bukan rekomendasi investasi.
+
+## Menjalankan
+
+Butuh Node.js 20.9 atau lebih baru.
+
+```bash
+npm install
+npm run dev        # http://localhost:3000
+```
+
+| Perintah | Fungsi |
+| --- | --- |
+| `npm run dev` | server pengembangan |
+| `npm run build` | build produksi (termasuk cek TypeScript) |
+| `npm run start` | jalankan hasil build |
+| `npm run typecheck` | cek TypeScript saja |
+| `npm test` | unit test (Vitest) |
+
+Aplikasi berjalan penuh tanpa variabel lingkungan apa pun: harga memakai Binance/Yahoo bila bisa
+dijangkau, sisanya dataset cadangan; login memakai profil lokal.
+
+## Variabel lingkungan (opsional)
+
+Salin `.env.example` ke `.env.local`.
+
+| Variabel | Kegunaan |
+| --- | --- |
+| `BINANCE_BASE_URL` | Host Binance (default `https://api.binance.com`; pakai `https://data-api.binance.vision` bila wilayah server diblokir). |
+| `FRED_API_KEY` | Yield US Treasury 10Y/5Y/1Y harian dari FRED untuk modul Bond Yields. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Kredensial OAuth Google (lihat [Google Sign-In](#google-sign-in-produksi)). |
+| `AUTH_SECRET` | Rahasia sesi untuk Auth.js saat Google OAuth diaktifkan. |
+
+## Fitur per fase
+
+- **Fase 1 · Shell & design system:** header (Ctrl+K, navigasi, indikator LIVE, tema), routing lewat URL query,
+  sidebar watchlist + panel detail aset, Dark/Light Mode.
+- **Fase 2 · Data layer:** proxy API live Binance + Yahoo Finance dengan TTL cache, dedupe, fallback per simbol,
+  dan polling 25 detik.
+- **Fase 3 · Markets:** TradingView Lightweight Charts v5, benchmark interaktif, breadth & pulse, Top Quant Setups,
+  movers 6 tab, filter sektor + screener, board komoditas, World Biggest Companies.
+- **Fase 4 · Supercharts:** OHLC nyata, legend OHLCV, skala Log/Auto/Reset, preset range ↔ interval, Compare 3
+  simbol (skala %), modal Indicators + engine TA, drawing tools tersimpan per simbol.
+- **Fase 5 · Quant Engine:** skor 4 dimensi, deteksi pola, model triple-barrier dengan fraksi harga BEI,
+  20-Bar Probability Cone, backtest horizon, Auto Setup & Cone nyata di Supercharts.
+- **Fase 6 · Macro & final:** Global Government Bond Yields (overlay 12 negara), Global Economy per benua,
+  peta inflasi dunia offline, Earnings & IPO Calendar, Economic Calendar + Consensus Accuracy, Terminal Footer,
+  dan auth profil lokal (siap Google OAuth). Tidak ada lagi seksi placeholder di halaman Markets.
+
+## Arsitektur
+
+```
+src/
+  app/                    App Router: page, layout, globals.css, route handler API
+  app/api/market/         quotes, ohlc, quant, macro (proxy & agregasi di server)
+  app/api/auth/config  status provider login
+  components/
+    shell/ header/        kerangka aplikasi, header, nav, tema, live indicator
+    markets/              MarketsView, registry seksi, TerminalFooter
+    markets/sections/     satu komponen per jenis seksi (lihat tabel scope di bawah)
+    macro/                UI bersama modul macro + overlay yield
+    superchart/           ChartCanvas, toolbar, legend, footer, drawing overlay
+    sidebar/ modals/ ui/  watchlist & detail aset, palette/compare/indicators/sign-in, primitif UI
+  config/app.config.ts    nama, simbol default, zona waktu, kunci localStorage
+  data/                   tipe, registry aset, data cadangan pasar & macro, geometri peta
+  hooks/                  useMarketData, useOhlc, useQuant, useMacro, polling, routing, shortcut
+  lib/market/             provider, TTL cache, service quote/OHLC/quant/macro
+  lib/ta/ lib/quant/      indikator teknikal & Quant Engine (TypeScript murni)
+  lib/macro/              bonds, calendar (KPI), skala inflasi, adapter World Bank & FRED
+  lib/auth/ lib/drawing/  profil lokal, geometri & riwayat drawing
+  store/                  Zustand: terminal, market, chart, drawing, auth
+scripts/build-world-map.py  generator geometri peta dari world-atlas (Natural Earth)
+```
+
+Prinsip: semua I/O ke penyedia data terjadi di route handler server (tanpa CORS, dengan cache);
+perhitungan (TA, quant, KPI kalender, filter bond) ada di modul murni yang diuji Vitest; client hanya
+membaca endpoint lewat hook dengan cache kecil.
+
+## Routing (URL query, tanpa reload)
+
+| URL | Tampilan |
+| --- | --- |
+| `/?view=markets&scope=ALL` | Markets, semua pasar (default) |
+| `/?view=markets&scope=IDX` | Scope: `IDX`, `US`, `CRYPTO`, `COMMODITIES`, `FX`, `MACRO`, `BONDS` |
+| `/?view=superchart&m=IDX&s=BBCA&iv=1D` | Superchart. `iv`: `1m 5m 15m 30m 1H 4H 1D 1W` |
+
+Saat simbol dipilih di Markets, `m` dan `s` ikut ditulis ke URL supaya link bisa dibagikan.
+
+### Seksi per scope
+
+| Scope | Seksi |
+| --- | --- |
+| ALL | Benchmarks, Breadth & Pulse, Top Quant Setups, Commodities, movers IDX/US/Crypto, World Biggest Companies, Bond Yields, Global Economy, Inflation Map, Earnings & IPO, Economic Calendar |
+| IDX / US | Breadth, Earnings & IPO (pasar sendiri), filter sektor, screener (+ World Biggest di US) |
+| CRYPTO | Breadth, Crypto Movers, kategori, screener |
+| COMMODITIES / FX | Board, movers, screener |
+| MACRO | Benchmarks, World Indices, Economic Calendar, Inflation Map, Global Economy, Bond Yields |
+| BONDS | Bond Yields overlay, Bond Quotes |
+
+## Shortcut
+
+- `Ctrl+K` / `⌘K`: Command Palette · `]`: buka/tutup sidebar watchlist
+- Drawing: `Esc` kembali ke Crosshair · `Delete` hapus terpilih · `Ctrl+Z` undo · `Ctrl+Y` / `Ctrl+Shift+Z` redo
+
+## Endpoint API
+
+| Endpoint | Cache server | Isi |
+| --- | --- | --- |
+| `GET /api/market/quotes?scope=ALL` | 25 dtk/simbol | Quote live + fallback per simbol |
+| `GET /api/market/ohlc?m=IDX&s=BBCA&iv=1D&range=6M` | 45 dtk (fallback 15 dtk) | Bar OHLCV |
+| `GET /api/market/quant?m=IDX&s=BBCA` | 5 mnt | Quant Engine dari OHLC harian 1Y |
+| `GET /api/market/macro` | 15 mnt (cadangan 2 mnt) | Bond yields, ekonomi global, earnings, IPO, kalender ekonomi |
+| `GET /api/auth/config` | — | `{ local: true, google: boolean }` |
+
+### `/api/market/quotes`
+
+Crypto dari Binance `/api/v3/ticker/24hr` (satu request); lainnya Yahoo Finance chart (maks. 6 paralel, timeout
+batch 12 detik). Provider yang gagal total diistirahatkan 15 detik; simbol yang gagal memakai `FALLBACK_QUOTES`.
+Respons `{ status: "live" | "partial" | "mock", updatedAt, scope, sources, fallbackKeys, quotes }`. Enam aset tanpa
+sumber publik gratis (`COAL`, `CPO`, `NICKEL`, `ID10Y`, `JP10Y`, `DE10Y`) selalu memakai fallback.
+
+### `/api/market/ohlc`
+
+`range`: `1D 5D 1M 3M 6M YTD 1Y 5Y ALL`. Crypto → Binance klines; lainnya → Yahoo (4H = 60m diagregasi,
+range intraday dipersempit, lihat `effectiveRange`). Gagal → OHLC cadangan deterministik yang berakhir di harga terakhir.
+
+Supercharts memetakan range ke interval otomatis (1D→5m, 5D→15m, 1M→1H, 3M–1Y→1D, 5Y/All→1W) dan
+mempertahankan range saat interval diganti bila hasilnya 20–2.000 bar (`src/lib/superchart/rangeInterval.ts`).
+
+### `/api/market/quant`
+
+Semua perhitungan di `src/lib/quant/`:
+
+- `scoring.ts`: Trend 35%, Momentum 30%, Squeeze 15%, Liquidity 20%. Grade A+ ≥ 90, A ≥ 84, A- ≥ 78, B+ ≥ 72,
+  B ≥ 65, B- ≥ 58, C+ ≥ 50, selain itu C. Bias LONG bila rata-rata Trend & Momentum ≥ 50. Minimal 30 bar.
+- `patterns.ts`: High Tight Flag, VCP Breakout, 52W High Breakout, Cup & Handle, Pullback EMA 20, Mean Reversion,
+  lalu Trend Continuation / Consolidation.
+- `tripleBarrier.ts`: TP +2.5×ATR14, SL −1.25×ATR14 (dibulatkan ke fraksi BEI di `ticks.ts`), barrier vertikal 20 bar,
+  base rate dari seluruh histori (TP & SL di bar yang sama = kalah), `mlWinProb` 0.20–0.82, Expected R = p × RR − (1 − p),
+  backtest 1W/1M/3M/6M = 5/21/63/126 bar.
+- `cone.ts`: log-normal dari ≤ 120 return, drift diredam 50% dan dibatasi ±30%/tahun, P95/P84/P50/P16/P05.
+
+Respons `{ key, status, source: "engine" | "fallback", updatedAt, historyBars, profile, cone, cone20Pct, microstructure, atr, diagnostics }`.
+Panel detail aset dan Supercharts memakai endpoint ini; daftar (screener, setup cards, tab Q4, movers) masih profil contoh.
+
+### `/api/market/macro`
+
+```
+{ status: "live" | "partial" | "mock", updatedAt,
+  sources: { bonds, economy, earnings, ipo, economicCalendar },   // "fallback" atau id adapter
+  bonds: { countries[12], rows[{ country, tenor: 10Y|5Y|1Y, yield, chg1dBps, chg1mPct, chg3mPct, chg1yPct, history[] }] },
+  economy: [{ countryCode, isoNumeric, name, continent, gdpYoY, cpiYoY, yield10Y, policyRate }],
+  earnings: [{ date, market, symbol, name, period, session, epsEstimate, epsActual, surprisePct }],
+  ipos: [{ symbol, name, market, exchange, status: Upcoming|Priced|Filed, date, priceLow, priceHigh, priceFinal, sharesOfferedM }],
+  economicCalendar: { lastWeek, thisWeek, nextWeek: [{ utcTime, country, event, impact, previous, consensus, actual, surprisePct, verdict }] } }
+```
+
+- **Adapter** (`src/lib/macro/adapters/`): World Bank (GDP YoY `NY.GDP.MKTP.KD.ZG`, CPI YoY `FP.CPI.TOTL.ZG`, tanpa API key)
+  dan FRED (`DGS10`, `DGS5`, `DGS1`, butuh `FRED_API_KEY`). Adapter menggabungkan data ke dataset cadangan; yang gagal
+  atau nonaktif dilewati. Untuk menambah sumber (mis. Nasdaq untuk earnings/IPO), buat `MacroAdapter` baru dan
+  daftarkan di `src/lib/market/macroService.ts`.
+- **Dataset cadangan** (`src/data/macroData.ts`): level yield, GDP, CPI, dan policy rate adalah perkiraan; seri yield
+  6 bulan disintesis deterministik; kalender earnings/IPO/ekonomi adalah data contoh dengan tanggal relatif minggu
+  berjalan (nama perusahaan IPO fiktif). UI menandai blok cadangan dengan badge **CONTOH**.
+- 1M/3M/1Y % pada Bond Yields = perubahan relatif level yield; `null` bila yield dasar < 0,05%.
+- **Consensus Accuracy** (`src/lib/macro/calendar.ts`): surprise = (actual − consensus) / |consensus| × 100.
+  INLINE bila |surprise| ≤ 3%, selain itu BEAT/MISS (dibalik untuk pengangguran & klaim). KPI: porsi |surprise| ≤ 3%,
+  porsi ≤ 10%, jumlah Beat/Inline/Miss, rata-rata |surprise| — dihitung dari event yang sudah rilis pada filter aktif.
+- **Peta inflasi**: SVG lokal dari Natural Earth 1:110m (`src/data/geo/worldMap.ts`, dibuat oleh
+  `scripts/build-world-map.py`), tanpa tile server. Skala: <2%, 2–3,5%, 3,5–5,5%, 5,5–10%, ≥10%, No Data.
+
+## Auth & profil lokal
+
+- **Profil lokal** (default): isi nama & email di modal Sign in. Header menampilkan inisial; klik untuk melihat akun
+  dan Sign out. Favorit watchlist disimpan per akun di `localStorage` (`terminal-pasar:auth`): akun baru mewarisi
+  favorit tamu, perubahan favorit selama masuk tersimpan ke akun, dan Sign out memulihkan favorit tamu.
+  Profil lokal hanya ada di browser tersebut; tidak ada data yang dikirim ke server.
+- `GET /api/auth/config` memberi tahu client apakah kredensial Google tersedia (nilai rahasia tidak dikirim).
+
+### Google Sign-In (produksi)
+
+1. Google Cloud Console → APIs & Services → Credentials → **Create OAuth client ID** (Web application).
+   Authorized redirect URI: `https://domain-anda/api/auth/callback/google`.
+2. Isi `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, dan `AUTH_SECRET` (`openssl rand -base64 32`) di `.env.local`
+   atau environment hosting. Modal Sign in akan menampilkan bahwa kredensial terdeteksi.
+3. Pasang Auth.js: `npm install next-auth@beta`, buat `src/auth.ts` dengan provider Google, dan route
+   `src/app/api/auth/[...nextauth]/route.ts` yang mengekspor `GET`/`POST` dari handler Auth.js.
+4. Di `SignInModal`, aktifkan tombol Google untuk memanggil `signIn("google")`, lalu petakan sesi Google ke
+   `AuthUser` (`provider: "google"`) di `useAuthStore` agar sinkronisasi favorit per akun tetap berjalan.
+
+Langkah 3–4 belum disertakan di repo supaya build tidak bergantung pada paket tambahan.
+
+## Data & atribusi
+
+Harga: Binance & Yahoo Finance (bisa tertunda). Macro: World Bank, FRED. Peta: Natural Earth via
+`world-atlas` (ISC, © Mike Bostock). Chart: TradingView Lightweight Charts (Apache 2.0).
+Bila sumber tidak dapat dijangkau, aplikasi memakai data cadangan dan menandainya (status `mock`, badge CONTOH).
+
+## Test
+
+`npm test` menjalankan Vitest untuk modul murni: provider & cache pasar, screener/movers, indikator TA,
+range ↔ interval, drawing, Quant Engine (scoring, pola, triple-barrier, cone, service), macro (filter wilayah/tenor
+Bond Yields, KPI Consensus Accuracy, skala warna inflasi, geometri peta, dataset & adapter), dan auth store
+(sign in, sign out, favorit per akun, persistensi).
