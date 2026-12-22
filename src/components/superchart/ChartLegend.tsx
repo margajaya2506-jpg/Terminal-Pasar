@@ -41,10 +41,14 @@ interface ChartLegendProps {
   setupBias?: { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void };
   /** Badge Multi-Timeframe, mis. "ALIGNED · HTF 1H LONG". */
   mtf?: { tone: "up" | "warn" | "neutral"; text: string; title: string };
+  /** Status gate keputusan + aliran uang (saat Auto Setup aktif). */
+  decision?: { status: "LAYAK" | "TUNGGU" | "HINDARI"; title: string; moneyFlow: { status: "AKUMULASI" | "NETRAL" | "DISTRIBUSI"; score: number } | null };
+  /** Saham IDX: tandai bahwa Auto mengikuti aturan LONG-only BEI. */
+  longOnlyHint?: boolean;
 }
 
 /** Legend mengambang kiri atas: SYMBOL · INTERVAL, status, OHLCV & %Chg (ikut crosshair), chip aktif. */
-export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay, setupMode, setupBias, mtf }: ChartLegendProps) {
+export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay, setupMode, setupBias, mtf, decision, longOnlyHint }: ChartLegendProps) {
   const fmt = (v: number) => formatPrice({ decimals }, v);
   const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
   return (
@@ -95,10 +99,33 @@ export function ChartLegend({ symbol, interval, decimals, status, loading, bar, 
       {(setupMode || setupBias || mtf) && (
         <div className="pointer-events-auto flex flex-wrap items-center gap-1">
           {setupMode && <Segmented label="Gaya Auto Setup" testId="setup-mode" control={setupMode} />}
-          {setupBias && <Segmented label="Arah Auto Setup" testId="setup-bias" control={setupBias} toneOf={(v) => (v === "LONG" ? "text-up" : v === "SHORT" ? "text-down" : "text-accent")} />}
+          {setupBias && (
+            <Segmented
+              label="Arah Auto Setup"
+              testId="setup-bias"
+              control={setupBias}
+              toneOf={(v) => (v === "LONG" ? "text-up" : v === "SHORT" ? "text-down" : "text-accent")}
+              titleOf={longOnlyHint ? (v) => (v === "AUTO" ? LONG_ONLY_TITLE : v === "SHORT" ? "Saham BEI tidak bisa short di pasar reguler; level SHORT hanya untuk analisis (gate: HINDARI)." : undefined) : undefined}
+            />
+          )}
+          {longOnlyHint && (
+            <span title={LONG_ONLY_TITLE} data-testid="long-only-hint" className="cursor-help rounded-sm border border-line bg-panel/90 px-1 py-px text-[10px] text-muted">
+              BEI · LONG-only
+            </span>
+          )}
           {mtf && (
             <span title={mtf.title} data-testid="mtf-badge" data-tone={mtf.tone} className="cursor-help">
               <Badge tone={mtf.tone}>{mtf.text}</Badge>
+            </span>
+          )}
+          {decision && (
+            <span title={decision.title} data-testid="decision-badge" data-status={decision.status} className="cursor-help">
+              <Badge tone={decision.status === "LAYAK" ? "up" : decision.status === "TUNGGU" ? "warn" : "down"}>{decision.status}</Badge>
+            </span>
+          )}
+          {decision?.moneyFlow && (
+            <span title={`Aliran uang harian (skor ${decision.moneyFlow.score}/100)`} data-testid="money-flow-badge" data-status={decision.moneyFlow.status} className="cursor-help">
+              <Badge tone={decision.moneyFlow.status === "AKUMULASI" ? "up" : decision.moneyFlow.status === "DISTRIBUSI" ? "down" : "neutral"}>{decision.moneyFlow.status}</Badge>
             </span>
           )}
         </div>
@@ -135,16 +162,20 @@ export function ChartLegend({ symbol, interval, decimals, status, loading, bar, 
   );
 }
 
+const LONG_ONLY_TITLE = "Saham BEI: mode Auto mengikuti aturan LONG-only. Bias SHORT otomatis hanya penanda downtrend; gate keputusan menandainya HINDARI.";
+
 function Segmented({
   label,
   testId,
   control,
   toneOf,
+  titleOf,
 }: {
   label: string;
   testId: string;
   control: { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void };
   toneOf?: (v: string) => string;
+  titleOf?: (v: string) => string | undefined;
 }) {
   return (
     <div className="flex w-fit items-center gap-0.5 rounded-sm border border-line bg-panel/90 p-0.5 backdrop-blur-sm" role="group" aria-label={label} data-testid={testId}>
@@ -155,6 +186,7 @@ function Segmented({
             key={o.value}
             type="button"
             aria-pressed={on}
+            title={titleOf?.(o.value)}
             onClick={() => control.onChange(o.value)}
             className={cn("rounded-[3px] px-1.5 py-px text-[10px]", on ? cn("bg-accent-soft", toneOf ? toneOf(o.value) : "text-accent") : "text-muted hover:text-fg")}
           >

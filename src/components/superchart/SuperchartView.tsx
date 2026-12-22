@@ -37,6 +37,9 @@ import { ChartToolbar, type ChartStyle } from "./ChartToolbar";
 import { DrawingOverlay } from "./DrawingOverlay";
 import { DrawingToolbar } from "./DrawingToolbar";
 import { ReplayPanel } from "./ReplayPanel";
+import { BandarCalculatorModal } from "@/components/modals/BandarCalculatorModal";
+import { useMarketRegime } from "@/hooks/useMarketRegime";
+import { evaluateDecision } from "@/lib/quant/decisionGate";
 
 /** Histori lama Binance yang sudah dimuat untuk satu simbol/interval/range. */
 interface OlderHistory {
@@ -208,6 +211,25 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
   }, [htf, toggles.autoSetup, htfOhlc.data, key, replayActive, displayBars, interval]);
   const alignment = adaptive ? evaluateMtfAlignment(adaptive.bias, htfBias) : null;
 
+  // Gate keputusan (LAYAK/TUNGGU/HINDARI): level dari Auto Setup aktif, aliran uang & ARA/ARB dari Quant harian live.
+  const [bandarOpen, setBandarOpen] = useState(false);
+  const regime = useMarketRegime(toggles.autoSetup && market === "IDX");
+  const liveQuant = q?.status === "live" ? q : null;
+  const decision = useMemo(
+    () =>
+      adaptive
+        ? evaluateDecision({
+            market,
+            setup: adaptive,
+            mtfAlignment: alignment,
+            moneyFlow: liveQuant?.moneyFlow ?? null,
+            araArb: liveQuant?.araArb ?? null,
+            marketRegime: market === "IDX" ? (regime.result?.regime ?? null) : null,
+          })
+        : null,
+    [adaptive, market, alignment, liveQuant, regime.result],
+  );
+
   const setLiveSetup = chart.setLiveSetup;
   useEffect(() => {
     setLiveSetup(adaptive ? { ...adaptive, key, interval, htf: htf ? { interval: htf, bias: htfBias, alignment } : null } : null);
@@ -321,6 +343,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
         }}
         replayActive={replayActive}
         onToggleReplay={toggleReplay}
+        onOpenBandar={market === "IDX" ? () => setBandarOpen(true) : undefined}
       />
       <div className="flex min-h-0 flex-1">
         <DrawingToolbar assetKey={key} />
@@ -376,6 +399,16 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                       }
                     : undefined
                 }
+                decision={
+                  decision
+                    ? {
+                        status: decision.status,
+                        title: decision.summary,
+                        moneyFlow: liveQuant?.moneyFlow ? { status: liveQuant.moneyFlow.status, score: liveQuant.moneyFlow.score } : null,
+                      }
+                    : undefined
+                }
+                longOnlyHint={toggles.autoSetup && market === "IDX"}
                 mtf={
                   toggles.autoSetup && htf && adaptive
                     ? alignment && htfBias
@@ -436,6 +469,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           setResetToken((n) => n + 1);
         }}
       />
+      <BandarCalculatorModal open={bandarOpen} onClose={() => setBandarOpen(false)} symbol={symbol} currentPrice={bars.length ? bars[bars.length - 1].close : null} />
       <CompareModal open={compareOpen} onClose={() => setCompareOpen(false)} mainKey={key} />
       <IndicatorsModal open={indicatorsOpen} onClose={() => setIndicatorsOpen(false)} />
     </div>

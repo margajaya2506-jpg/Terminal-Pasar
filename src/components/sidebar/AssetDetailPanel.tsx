@@ -10,6 +10,11 @@ import { cn } from "@/lib/cn";
 import { formatChange, formatNumber, formatPct, formatPercentFromRatio, formatPrice, trendClass } from "@/lib/format";
 import { useChartStore } from "@/store/useChartStore";
 import { useTerminalStore } from "@/store/useTerminalStore";
+import { useState } from "react";
+import { BandarCalculatorModal } from "@/components/modals/BandarCalculatorModal";
+import { useMarketRegime } from "@/hooks/useMarketRegime";
+import { evaluateDecision } from "@/lib/quant/decisionGate";
+import { DecisionCard } from "./DecisionCard";
 import { PositionSizerCard } from "./PositionSizerCard";
 
 const SUB_SCORE_ORDER: (keyof QuantSubScores)[] = ["trend", "momentum", "volatility", "volume"];
@@ -49,6 +54,8 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
   // Auto Setup adaptif dari Supercharts (timeframe aktif) bila sedang tampil untuk simbol ini; selain itu Quant harian.
   const liveSetup = useChartStore((s) => (s.liveSetup && s.liveSetup.key === activeKey ? s.liveSetup : null));
   const liveLabel = liveSetup ? `Auto Setup ${liveSetup.interval} · ${liveSetup.mode}` : null;
+  const [bandarOpen, setBandarOpen] = useState(false);
+  const regime = useMarketRegime(asset?.market === "IDX");
 
   if (!asset) {
     return <div className="p-4 text-xs text-muted">Pilih simbol dari watchlist atau pencarian.</div>;
@@ -84,6 +91,17 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
   const fav = favorites.includes(activeKey);
   const { stats } = profile;
   const levels = liveSetup ?? profile.levels;
+  // Money flow & ARA/ARB hanya dari OHLC harian live (data cadangan tidak dipakai untuk keputusan).
+  const liveQuant = q?.status === "live" ? q : null;
+  const moneyFlow = liveQuant?.moneyFlow ?? null;
+  const decision = evaluateDecision({
+    market: asset.market,
+    setup: { bias: liveSetup?.bias ?? profile.bias, autoBias: liveSetup?.autoBias ?? profile.bias, entry: levels.entry, stopLoss: levels.stopLoss, target1: levels.target1 },
+    mtfAlignment: liveSetup?.htf?.alignment ?? null,
+    moneyFlow,
+    araArb: liveQuant?.araArb ?? null,
+    marketRegime: asset.market === "IDX" ? (regime.result?.regime ?? null) : null,
+  });
   const pctFromEntry = (v: number) => ((v - levels.entry) / levels.entry) * 100;
   const edge = (profile.mlWinProb - profile.baseRate) * 100;
   const isLive = q?.status === "live";
@@ -201,7 +219,10 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
         ))}
       </div>
 
+      <DecisionCard decision={decision} moneyFlow={moneyFlow} currency={asset.currency} sourceLabel={liveLabel ?? "Quant harian"} onOpenBandar={() => setBandarOpen(true)} />
+
       <PositionSizerCard asset={asset} levels={levels} sourceLabel={liveLabel ?? "Quant harian"} />
+      <BandarCalculatorModal open={bandarOpen} onClose={() => setBandarOpen(false)} symbol={asset.symbol} currentPrice={asset.last > 0 ? asset.last : null} />
 
       {/* Key quant stats */}
       <div>

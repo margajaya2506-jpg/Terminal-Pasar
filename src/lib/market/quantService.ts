@@ -42,6 +42,8 @@ export function buildQuantResponse(ohlc: OhlcResponse, decimals: number, nowMs: 
       cone20Pct: { up1s: 0, down1s: 0 },
       microstructure: microstructure(ohlc.market, decimals, last),
       atr: null,
+      moneyFlow: null,
+      araArb: null,
     };
   }
   return {
@@ -62,6 +64,8 @@ export function buildQuantResponse(ohlc: OhlcResponse, decimals: number, nowMs: 
     })),
     cone20Pct: { up1s: run.cone?.summary.up1s ?? 0, down1s: run.cone?.summary.down1s ?? 0 },
     microstructure: run.microstructure,
+    moneyFlow: run.moneyFlow,
+    araArb: run.araArb,
     atr: run.atr === null ? null : round(run.atr, dp),
     diagnostics: {
       pattern: run.pattern.code,

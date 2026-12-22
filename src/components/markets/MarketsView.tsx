@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ALL_SECTORS } from "@/lib/market/screener";
 import { getMarketScope, type Asset, type MarketScopeId } from "@/data/mockMarketData";
+import { MarketRegimeBanner } from "./MarketRegimeBanner";
 import { MarketSectionRenderer } from "./MarketSectionRenderer";
 import { ScopePills } from "./ScopePills";
 import { TerminalFooter } from "./TerminalFooter";
@@ -31,6 +32,8 @@ export function MarketsView({ scope, activeKey, onScopeChange, onSelect, onOpenC
       </div>
 
       <ScopePills active={scope} onChange={onScopeChange} />
+
+      {(scope === "ALL" || scope === "IDX") && <MarketRegimeBanner />}
 
       <div key={scope} className="grid grid-cols-1 gap-3 @3xl:grid-cols-6">
         {current.sections.map((section) => (

@@ -1,6 +1,6 @@
 "use client";
 
-import { AreaChart, CandlestickChart, ChevronDown, FlaskConical, History, Layers, Plus, Triangle, Zap } from "lucide-react";
+import { AreaChart, CandlestickChart, ChevronDown, FlaskConical, History, Layers, Plus, Triangle, Users, Zap } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { CHART_INTERVALS, MARKET_META, type Asset, type ChartInterval } from "@/data/mockMarketData";
 import { cn } from "@/lib/cn";
@@ -31,6 +31,8 @@ interface ChartToolbarProps {
   onToggleBacktest?: () => void;
   replayActive?: boolean;
   onToggleReplay?: () => void;
+  /** Khusus saham IDX: buka Kalkulator Bandar (broker summary manual). */
+  onOpenBandar?: () => void;
 }
 
 function ToolButton({
@@ -148,6 +150,11 @@ export function ChartToolbar(props: ChartToolbarProps) {
         {props.onToggleReplay && (
           <ToolButton active={props.replayActive} onClick={props.onToggleReplay} title="Bar Replay + paper trading manual">
             <History className="h-3.5 w-3.5" /> Replay
+          </ToolButton>
+        )}
+        {props.onOpenBandar && (
+          <ToolButton onClick={props.onOpenBandar} title="Kalkulator Bandar (broker summary manual)">
+            <Users className="h-3.5 w-3.5" /> Bandar
           </ToolButton>
         )}
       </div>

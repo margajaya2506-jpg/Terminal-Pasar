@@ -58,6 +58,8 @@ Salin `.env.example` ke `.env.local`.
   ke kiri, Bar Replay + paper trading manual, candle crypto live lewat WebSocket Binance, dan Bandingkan Semua Strategi.
 - **Fase 9 · Setup adaptif, sizing & jurnal:** Auto Setup mengikuti timeframe chart (Scalp/Intraday/Swing, TP1/TP2),
   kalkulator Position Sizing & Lot di panel detail aset, dan Trading Journal dengan analytics + Export CSV.
+- **Fase 10 · Money flow & keputusan:** proxy aliran uang (CMF20, OBV, VSA, turnover), status keputusan
+  LAYAK / TUNGGU / HINDARI dengan deteksi ARA/ARB BEI, Mode Pasar IHSG, dan Kalkulator Bandar (broker summary manual).
 
 ## Arsitektur
 
@@ -275,6 +277,53 @@ Pullback, FOMO, Cut Loss Telat, Take Profit Cepat. Data di localStorage (`termin
 dinetralkan agar aman dibuka di Excel. Di Bar Replay, **Simpan ke Journal** memasukkan trade replay yang sudah ditutup
 (tanpa dobel simpan).
 
+### Aliran uang / smart money proxy (`src/lib/quant/moneyFlow.ts`)
+
+Dari OHLCV harian (bukan data broker): **CMF20** (Σ multiplier × volume ÷ Σ volume, −1…+1), **OBV** + tren 20 bar
+(perubahan OBV ≥ ±10% dari total volume 20 bar = UP/DOWN) dan divergensi (bullish: harga ≤ +1% tapi OBV naik; bearish:
+harga ≥ +1% tapi OBV turun), **VSA** bar terakhir (volume ≥ 1,5× rata-rata 20 bar + close di ⅓ atas = Stopping Volume;
+close di ⅓ bawah atau upper wick ≥ 50% = Buying Climax; volume < 0,65× = No Demand (bar naik) / No Supply (bar turun)),
+dan rata-rata nilai transaksi (close × volume) 20 bar. Skor 0–100 (50 + CMF20×80 dibatasi ±25, OBV ±10, divergensi ±10,
+VSA −10…+10): ≥ 60 AKUMULASI, ≤ 40 DISTRIBUSI. Disertakan di `QuantRun` dan respons `/api/market/quant` (`moneyFlow`,
+`araArb`). UI hanya memakainya dari data live.
+
+### Keputusan setup (`src/lib/quant/decisionGate.ts`)
+
+`evaluateDecision` menghasilkan **LAYAK / TUNGGU / HINDARI** + checklist gate (ok / warn = TUNGGU / block = HINDARI):
+
+| Gate | Lolos | TUNGGU | HINDARI |
+| --- | --- | --- | --- |
+| Arah LONG-only BEI (IDX) | bias LONG | — | bias otomatis SHORT (downtrend) atau override SHORT |
+| Searah HTF | ALIGNED | COUNTER_TREND | — |
+| Risiko ke cut loss | ≤ 6% | 6–8% | > 8% |
+| R:R ke TP1 | ≥ 1,2× | < 1,2× | — |
+| Likuiditas (IDX) | ≥ Rp2 M/hari | data volume belum ada | < Rp2 M/hari |
+| ARA/ARB 3 hari (IDX) | tidak ada | ada | — |
+| Aliran uang | bukan distribusi | DISTRIBUSI | DISTRIBUSI kuat (skor ≤ 25) |
+| Mode pasar IHSG (IDX) | NORMAL / CAUTIOUS | BEARISH / CRASH | — |
+
+ARA/ARB dicek di 3 bar harian terakhir: perubahan ≥ 90% batas ARA (≤ Rp200 35%, ≤ Rp5.000 25%, > Rp5.000 20%) atau
+≤ −13,5% (90% dari ARB 15%), atau candle terkunci (high = low) dengan perubahan ≥ 10%. Di Supercharts level berasal dari
+Auto Setup aktif; di Markets dari level Quant harian. Mode Auto untuk saham IDX diberi penanda **BEI · LONG-only**: bias
+SHORT otomatis tetap digambar sebagai penanda downtrend, dan gate menandainya HINDARI.
+
+### Mode Pasar IHSG (`src/lib/quant/marketRegime.ts`)
+
+Dari OHLC harian 1Y `^JKSE` (registry `INDEX:COMPOSITE`): CRASH bila drawdown dari high 60 hari > 14% atau turun > 7%
+dalam 5 hari; BEARISH bila close < EMA50 dan EMA20 < EMA50, atau drawdown ≥ 8%; CAUTIOUS bila close < EMA20 / EMA50 atau
+drawdown ≥ 4%; selain itu NORMAL. Banner tampil di Markets (scope ALL dan IDX) dengan badge warna dan satu kalimat panduan
+risiko; hanya dari data live.
+
+### Kalkulator Bandar (`src/lib/quant/bandarCalculator.ts`, `BandarCalculatorModal.tsx`)
+
+Tempel broker summary (tab, CSV, titik koma, `|`, atau spasi) dengan kolom Broker, BuyVal, BuyAvg, SellVal, SellAvg; angka
+format Indonesia/Inggris dan sufiks `M`/`B`/`jt` dikenali. Hasil: net buy/sell per broker (broker kembar digabung),
+konsentrasi Top 1/3/5 (% net buy terhadap total net buy), status dari net Top 3 buyer − Top 3 seller terhadap total nilai
+beli (≥ 20% BIG ACCUMULATION, ≥ 5% NORMAL ACCUMULATION, ≤ −5% / ≤ −20% distribusi, selain itu NEUTRAL), dan rata-rata harga
+beli tertimbang Top 3 buyer + selisih % terhadap harga sekarang. Tipe `BrokerSummarySnapshot` siap diisi feed API.
+Tombol **Muat Contoh BBCA** berisi angka fiktif untuk uji. Dibuka dari kartu Keputusan Setup di panel aset dan tombol
+**Bandar** di toolbar Supercharts (saham IDX). Semua kartu analisis memuat disclaimer edukatif.
+
 ### Bandingkan Semua Strategi
 
 `compareAllStrategies(bars, baseConfig)` menjalankan EMA Cross, RSI Reversion, Breakout 20, dan Triple Barrier dengan
@@ -346,4 +395,6 @@ beli/jual, lot 100 IDX, SL menang bila SL & TP di candle yang sama, KPI dan equi
 (BUY/SELL, lot 100, fee, SL/TP otomatis, rekap Win/Loss), `compareAllStrategies`, range default baru, batch `endTime`
 Binance + penggabungan tanpa duplikasi, dan parser stream kline. Fase 9 menambah test Auto Setup adaptif (SCALP vs SWING,
 fraksi BEI, override), position sizing (lot 100, batas saldo, fee, net TP1/TP2/SL), dan analytics jurnal (KPI, breakdown,
-CSV, konversi trade replay). Juga `higherTimeframeFor`, override arah LONG/SHORT, dan `evaluateMtfAlignment`.
+CSV, konversi trade replay). Juga `higherTimeframeFor`, override arah LONG/SHORT, dan `evaluateMtfAlignment`. Fase 10 menambah test money flow
+(CMF20, OBV & divergensi, VSA, turnover), gate keputusan (semua gate, ARA/ARB, IDX long-only), mode pasar (4 mode), dan
+kalkulator bandar (parser, Top 1/3/5, rata-rata bandar).

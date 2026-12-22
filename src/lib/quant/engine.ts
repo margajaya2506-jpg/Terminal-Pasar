@@ -6,7 +6,9 @@ import type { AssetMeta, OhlcBar, QuantProfile, QuantSubScores } from "@/data/ty
 import { computeCone, type ConeResult } from "./cone";
 import { detectPattern, type PatternResult } from "./patterns";
 import { MIN_SCORING_BARS, SUB_SCORE_LABEL, computeScores, type ScoreResult } from "./scoring";
+import { detectAraArb, type AraArbEvent } from "./decisionGate";
 import { formatTickPrice } from "./format";
+import { computeMoneyFlow, type MoneyFlowSummary } from "./moneyFlow";
 import { round } from "./stats";
 import { microstructure } from "./ticks";
 import {
@@ -32,6 +34,10 @@ export interface QuantRun {
   atr: number;
   historyBars: number;
   microstructure: ReturnType<typeof microstructure>;
+  /** Aliran uang (CMF20, OBV, VSA, turnover) dari OHLCV harian. */
+  moneyFlow: MoneyFlowSummary | null;
+  /** ARA/ARB 3 bar terakhir (IDX). */
+  araArb: { hasRecentAraArb: boolean; events: AraArbEvent[] };
 }
 
 /** Dua sub-skor terkuat & terlemah, untuk brief. */
@@ -98,5 +104,7 @@ export function runQuant(bars: readonly OhlcBar[], meta: Pick<AssetMeta, "market
     atr: atrValue,
     historyBars: bars.length,
     microstructure: microstructure(meta.market, meta.decimals, last.close),
+    moneyFlow: computeMoneyFlow(bars),
+    araArb: detectAraArb(bars, meta.market),
   };
 }

@@ -1,3 +1,5 @@
+import type { AraArbEvent } from "@/lib/quant/decisionGate";
+import type { MoneyFlowSummary } from "@/lib/quant/moneyFlow";
 /**
  * Tipe domain bersama (client & server).
  * Metadata simbol (statis) dipisah dari harga pasar (dinamis).
@@ -262,5 +264,9 @@ export interface QuantResponse {
   cone20Pct: { up1s: number; down1s: number };
   microstructure: { lotSize: number | null; lotUnit: string; tickSize: number };
   atr: number | null;
+  /** Aliran uang dari OHLCV harian (proxy, bukan data broker); null bila histori kurang. */
+  moneyFlow?: MoneyFlowSummary | null;
+  /** Deteksi ARA/ARB BEI dari 3 bar harian terakhir (hanya IDX). */
+  araArb?: { hasRecentAraArb: boolean; events: AraArbEvent[] } | null;
   diagnostics?: Record<string, number | string | null>;
 }
