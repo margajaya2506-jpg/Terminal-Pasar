@@ -1,3 +1,4 @@
+import type { ComboSignalResult } from "@/lib/quant/comboSignal";
 import type { AraArbEvent } from "@/lib/quant/decisionGate";
 import type { MoneyFlowSummary } from "@/lib/quant/moneyFlow";
 /**
@@ -268,5 +269,7 @@ export interface QuantResponse {
   moneyFlow?: MoneyFlowSummary | null;
   /** Deteksi ARA/ARB BEI dari 3 bar harian terakhir (hanya IDX). */
   araArb?: { hasRecentAraArb: boolean; events: AraArbEvent[] } | null;
+  /** Sinyal Combo 4-Way (pilar RS vs IHSG untuk IDX). */
+  combo?: ComboSignalResult | null;
   diagnostics?: Record<string, number | string | null>;
 }

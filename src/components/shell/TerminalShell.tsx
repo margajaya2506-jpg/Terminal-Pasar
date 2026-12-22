@@ -64,7 +64,15 @@ export function TerminalShell() {
     replace(superchartHref(route.market ?? m, route.symbol ?? s, route.interval), true);
   }, [route, searchParams, activeKey, replace]);
 
-  const handleSelect = (asset: Asset) => selectAsset(asset);
+  // Saham di luar registry (mis. dari EOD screener / Sympathy) diingat dulu agar panel detail & chart mengenalinya.
+  const handleSelect = (asset: Asset) => {
+    if (asset.dynamic) rememberAsset(asset);
+    selectAsset(asset);
+  };
+  const handleOpenChart = (a: Asset) => {
+    if (a.dynamic) rememberAsset(a);
+    goSuperchart({ market: a.market, symbol: a.symbol });
+  };
 
   // Pilihan dari Command Palette langsung dibuka di Supercharts.
   const handleSearchSelect = (asset: Asset) => {
@@ -97,13 +105,13 @@ export function TerminalShell() {
               activeKey={activeKey}
               onScopeChange={goMarkets}
               onSelect={handleSelect}
-              onOpenChart={(a) => goSuperchart({ market: a.market, symbol: a.symbol })}
+              onOpenChart={handleOpenChart}
               onOpenSuperchart={() => goSuperchart()}
             />
           )}
         </main>
 
-        <RightSidebar onSelect={handleSelect} onOpenChart={(a) => goSuperchart({ market: a.market, symbol: a.symbol })} />
+        <RightSidebar onSelect={handleSelect} onOpenChart={handleOpenChart} />
         <SidebarRail />
       </div>
 

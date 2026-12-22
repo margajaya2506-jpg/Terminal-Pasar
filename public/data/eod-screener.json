@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "generatedAt": null,
+  "source": "yahoo-eod",
+  "marketRegime": null,
+  "benchmarkReturn20Pct": null,
+  "totalScanned": 0,
+  "totalSuccess": 0,
+  "failed": [],
+  "items": []
+}

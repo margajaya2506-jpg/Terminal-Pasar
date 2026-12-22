@@ -21,8 +21,10 @@ const sharedCache = (g.__tpQuantCache ??= new TTLCache<QuantResponse>());
  * Bentuk respons dari OHLC harian 1Y. Pure (tanpa I/O) supaya mudah diuji.
  * `null` bila histori < 30 bar dan simbol tidak punya profil cadangan (ticker dinamis).
  */
-export function buildQuantResponse(ohlc: OhlcResponse, decimals: number, nowMs: number): QuantResponse | null {
-  const run = runQuant(ohlc.bars, { market: ohlc.market, symbol: ohlc.symbol, decimals });
+export function buildQuantResponse(ohlc: OhlcResponse, decimals: number, nowMs: number, benchmark?: OhlcResponse | null): QuantResponse | null {
+  // Acuan RS hanya dari data live (IHSG cadangan tidak dipakai).
+  const benchmarkBars = benchmark && benchmark.status === "live" ? benchmark.bars : null;
+  const run = runQuant(ohlc.bars, { market: ohlc.market, symbol: ohlc.symbol, decimals }, { benchmarkBars });
   const updatedAt = new Date(nowMs).toISOString();
   /** Presisi angka turunan (cone, ATR): 2 digit lebih halus dari harga. */
   const dp = decimals + 2;
@@ -44,6 +46,7 @@ export function buildQuantResponse(ohlc: OhlcResponse, decimals: number, nowMs: 
       atr: null,
       moneyFlow: null,
       araArb: null,
+      combo: null,
     };
   }
   return {
@@ -66,6 +69,7 @@ export function buildQuantResponse(ohlc: OhlcResponse, decimals: number, nowMs: 
     microstructure: run.microstructure,
     moneyFlow: run.moneyFlow,
     araArb: run.araArb,
+    combo: run.combo,
     atr: run.atr === null ? null : round(run.atr, dp),
     diagnostics: {
       pattern: run.pattern.code,
@@ -91,9 +95,13 @@ export async function getQuant(market: string, symbol: string, deps: QuantServic
   const cache = deps.quantCache ?? sharedCache;
   const hit = cache.get(key);
   if (hit) return hit;
-  const ohlc = await getOhlc({ market: meta.market, symbol: meta.symbol, interval: "1D", range: "1Y" }, deps);
+  const [ohlc, benchmark] = await Promise.all([
+    getOhlc({ market: meta.market, symbol: meta.symbol, interval: "1D", range: "1Y" }, deps),
+    // Acuan relative strength saham IDX: IHSG (^JKSE).
+    meta.market === "IDX" ? getOhlc({ market: "INDEX", symbol: "COMPOSITE", interval: "1D", range: "1Y" }, deps) : Promise.resolve(null),
+  ]);
   if (!ohlc) return null;
-  const res = buildQuantResponse(ohlc, ohlc.decimals ?? meta.decimals, (deps.now ?? Date.now)());
+  const res = buildQuantResponse(ohlc, ohlc.decimals ?? meta.decimals, (deps.now ?? Date.now)(), benchmark);
   if (!res) return null;
   cache.set(key, res, QUANT_TTL_MS);
   return res;

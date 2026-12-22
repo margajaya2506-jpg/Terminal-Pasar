@@ -219,7 +219,7 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
         ))}
       </div>
 
-      <DecisionCard decision={decision} moneyFlow={moneyFlow} currency={asset.currency} sourceLabel={liveLabel ?? "Quant harian"} onOpenBandar={() => setBandarOpen(true)} />
+      <DecisionCard decision={decision} moneyFlow={moneyFlow} currency={asset.currency} sourceLabel={liveLabel ?? "Quant harian"} onOpenBandar={() => setBandarOpen(true)} combo={liveQuant?.combo ?? null} />
 
       <PositionSizerCard asset={asset} levels={levels} sourceLabel={liveLabel ?? "Quant harian"} />
       <BandarCalculatorModal open={bandarOpen} onClose={() => setBandarOpen(false)} symbol={asset.symbol} currentPrice={asset.last > 0 ? asset.last : null} />

@@ -8,7 +8,8 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "scan:eod": "node scripts/eod-scan.mjs"
   },
   "dependencies": {
     "lightweight-charts": "^5.4.0",

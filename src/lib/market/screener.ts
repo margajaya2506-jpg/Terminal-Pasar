@@ -108,7 +108,7 @@ function sortValue(r: ScreenerRow, key: ScreenerSortKey): number | string | null
 }
 
 /** Sort stabil; nilai kosong (null) selalu di bawah, apa pun arahnya. */
-export function sortRows(rows: readonly ScreenerRow[], key: ScreenerSortKey, dir: SortDir): ScreenerRow[] {
+export function sortRows<T extends ScreenerRow>(rows: readonly T[], key: ScreenerSortKey, dir: SortDir): T[] {
   return rows
     .map((r, i) => ({ r, i }))
     .sort((x, y) => {

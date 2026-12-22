@@ -60,6 +60,9 @@ Salin `.env.example` ke `.env.local`.
   kalkulator Position Sizing & Lot di panel detail aset, dan Trading Journal dengan analytics + Export CSV.
 - **Fase 10 · Money flow & keputusan:** proxy aliran uang (CMF20, OBV, VSA, turnover), status keputusan
   LAYAK / TUNGGU / HINDARI dengan deteksi ARA/ARB BEI, Mode Pasar IHSG, dan Kalkulator Bandar (broker summary manual).
+- **Fase 11 · Combo, sympathy & EOD scan:** Sinyal Combo 4-Way (aliran uang, volume, teknikal, relative strength),
+  Sympathy Screener 10 grup saham IDX, universe 96 saham, skrip `npm run scan:eod` + workflow GitHub Actions harian,
+  dan filter Keputusan / Aliran Uang / Combo di screener.
 
 ## Arsitektur
 
@@ -324,6 +327,42 @@ beli tertimbang Top 3 buyer + selisih % terhadap harga sekarang. Tipe `BrokerSum
 Tombol **Muat Contoh BBCA** berisi angka fiktif untuk uji. Dibuka dari kartu Keputusan Setup di panel aset dan tombol
 **Bandar** di toolbar Supercharts (saham IDX). Semua kartu analisis memuat disclaimer edukatif.
 
+### Sinyal Combo 4-Way (`src/lib/quant/comboSignal.ts`)
+
+Empat pilar, masing-masing lulus/tidak: **Aliran Uang** (status AKUMULASI atau skor ≥ 60), **Anomali Volume**
+(relVol ≥ 1,5× rata-rata 20 bar), **Struktur Teknikal** (close > EMA20, skor ≥ 60, bukan COUNTER_TREND; untuk IDX juga
+bias LONG karena BEI long-only), dan **Relative Strength** (return 20 bar melebihi IHSG). Bila `foreignNetBuy` diisi,
+pilar keempat memakai data itu dan berlabel *Foreign Net Buy*; tanpa itu labelnya jujur *Proxy RS vs IHSG* dengan chip
+`proxy`. Skor 0–4 → COMBO 4/4, COMBO 3/4, PARSIAL (2), LEMAH (0–1). `runQuant(bars, meta, { benchmarkBars })` mengisi
+`QuantRun.combo`; `/api/market/quant` mengambil IHSG paralel untuk saham IDX (dipakai hanya bila live). Tampil di kartu
+Keputusan Setup dan sebagai badge 4/4 · 3/4 di screener.
+
+### Sympathy Screener (`src/lib/market/sympathy.ts`, `src/data/sympathyGroups.ts`, `SympathyPanel.tsx`)
+
+10 grup (8 grup sesuai spesifikasi + Teknologi & Digital dan Properti). Leader = anggota dengan perubahan harian
+tertinggi dan ≥ +2%; laggard = anggota di bawah leader dengan selisih ≥ 1,5 pp dan perubahan ≥ −1,5%. Tanpa leader:
+"Belum ada leader aktif". Harga dari quote live, lalu `changePct` EOD bila tidak ada. Panel tampil di scope ALL dan IDX,
+dengan filter grup, baris yang bisa diklik (buka panel aset), dan catatan "Sympathy play bersifat observasi korelasi
+grup, bukan jaminan ikut naik."
+
+### Universe & EOD scan (`src/data/idxUniverse.ts`, `src/lib/eod/`, `scripts/eod-scan.mjs`)
+
+`IDX_UNIVERSE` berisi 96 saham (inti + semua anggota grup sympathy, tanpa duplikat). `npm run scan:eod` mengambil
+`^JKSE` lalu tiap `<SIMBOL>.JK` dari Yahoo (1 tahun, harian; konkurensi 4, jeda 300 ms, timeout 12 detik), menjalankan
+quant + money flow + gate keputusan + combo, dan menulis `public/data/eod-screener.json` (urut combo lalu skor; simbol
+gagal dicatat di `failed`). Opsi: `--limit N`, `--symbols BBCA,BBRI`, `--out path`. Bila tidak ada satu simbol pun
+berhasil, file tidak ditimpa dan skrip keluar dengan kode 1. Skrip memuat modul TypeScript lewat `runnerImport` Vite
+(sudah ada sebagai dependensi Vitest), jadi tidak ada paket baru.
+
+JSON awal di repo adalah struktur kosong yang valid; isinya terbentuk pada run pertama. `useEodScreener` membaca file
+itu (cache 10 menit). Screener menggabungkan hasil EOD (harga live tetap diutamakan, saham universe di luar registry
+ikut tampil untuk scope ALL/IDX), menampilkan stempel **EOD Scan · tanggal**, kolom Keputusan, serta filter Keputusan
+(LAYAK/TUNGGU/HINDARI), Aliran Uang (AKUMULASI/NETRAL/DISTRIBUSI), dan Combo (Semua, ≥ 3/4, 4/4). Top Quant Setups memakai
+hasil EOD bila ada. Tanpa data EOD, semua tampilan kembali ke perilaku sebelumnya.
+
+`.github/workflows/eod-scan.yml` menjalankan scan setiap hari kerja pukul 10:15 UTC (17:15 WIB, setelah penutupan BEI)
+dan lewat `workflow_dispatch`, lalu commit + push JSON bila berubah (`permissions: contents: write`).
+
 ### Bandingkan Semua Strategi
 
 `compareAllStrategies(bars, baseConfig)` menjalankan EMA Cross, RSI Reversion, Breakout 20, dan Triple Barrier dengan
@@ -397,4 +436,7 @@ Binance + penggabungan tanpa duplikasi, dan parser stream kline. Fase 9 menambah
 fraksi BEI, override), position sizing (lot 100, batas saldo, fee, net TP1/TP2/SL), dan analytics jurnal (KPI, breakdown,
 CSV, konversi trade replay). Juga `higherTimeframeFor`, override arah LONG/SHORT, dan `evaluateMtfAlignment`. Fase 10 menambah test money flow
 (CMF20, OBV & divergensi, VSA, turnover), gate keputusan (semua gate, ARA/ARB, IDX long-only), mode pasar (4 mode), dan
-kalkulator bandar (parser, Top 1/3/5, rata-rata bandar).
+kalkulator bandar (parser, Top 1/3/5, rata-rata bandar). Fase 11 menambah test Combo 4-Way
+(empat pilar, label skor, override foreign net buy, integrasi `runQuant`), sympathy (leader/laggard, tanpa leader, grup ⊂
+universe, ukuran 80–100 tanpa duplikat), dan EOD screener (validitas JSON publik, parser toleran, stempel tanggal, merge
+live/EOD/ekstra, filter, `runEodScan` dengan fetch tiruan).

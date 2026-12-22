@@ -11,11 +11,33 @@ import {
   defaultSortDir,
   filterRows,
   sortRows,
-  toScreenerRow,
   type ScreenerSortKey,
   type SortDir,
 } from "@/lib/market/screener";
+import { useEodScreener } from "@/hooks/useEodScreener";
+import { filterEodRows, mergeEodRows, type ComboFilter, type DecisionFilter, type EodScreenerRow, type FlowFilter } from "@/lib/eod/merge";
+import { eodStampLabel } from "@/lib/eod/schema";
+import { resolveAssetMeta } from "@/lib/market/symbols";
+import { useMarketStore } from "@/store/useMarketStore";
 import type { SectionProps } from "./types";
+
+const DECISION_TONE = { LAYAK: "up", TUNGGU: "warn", HINDARI: "down" } as const;
+const FLOW_TONE = { AKUMULASI: "up", NETRAL: "neutral", DISTRIBUSI: "down" } as const;
+
+function FilterGroup<T extends string>({ label, value, options, onChange, testId }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void; testId: string }) {
+  return (
+    <div className="flex items-center gap-1" role="group" aria-label={label} data-testid={testId}>
+      <span className="text-[10px] uppercase tracking-wider text-subtle">{label}</span>
+      <div className="flex items-center rounded-md border border-line p-0.5">
+        {options.map(([v, text]) => (
+          <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)} className={cn("h-5 rounded-sm px-1.5 text-[10px]", value === v ? "bg-accent-soft text-accent" : "text-muted hover:text-fg")}>
+            {text}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 const COLUMNS: { key: ScreenerSortKey | null; label: string; align: "left" | "right"; title?: string }[] = [
   { key: "symbol", label: "Symbol", align: "left" },
@@ -26,17 +48,29 @@ const COLUMNS: { key: ScreenerSortKey | null; label: string; align: "left" | "ri
   { key: "setup", label: "Setup", align: "left", title: "Pola & grade" },
   { key: "ml", label: "ML %", align: "right" },
   { key: "score", label: "Q4", align: "right", title: "Skor kuant & kuartil" },
+  { key: null, label: "Keputusan", align: "left", title: "Gate keputusan & aliran uang (EOD scan)" },
   { key: null, label: "Chart", align: "right" },
 ];
 
 export function ScreenerTable({ assets, activeKey, onSelect, onOpenChart, sector, onSectorChange }: SectionProps) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: ScreenerSortKey; dir: SortDir }>({ key: "score", dir: -1 });
+  const [decision, setDecision] = useState<DecisionFilter>("ALL");
+  const [flow, setFlow] = useState<FlowFilter>("ALL");
+  const [combo, setCombo] = useState<ComboFilter>("ALL");
+  const eod = useEodScreener().data;
+  const liveQuotes = useMarketStore((s) => s.quotesByKey);
+  const hasEod = !!eod && eod.items.length > 0;
+  const stamp = hasEod ? eodStampLabel(eod.generatedAt) : null;
 
-  const allRows = useMemo(() => assets.map(toScreenerRow), [assets]);
+  // Saham IDX diperkaya hasil EOD scan; scope yang memuat IDX juga mendapat universe EOD tambahan.
+  const allRows = useMemo<EodScreenerRow[]>(
+    () => mergeEodRows(assets, eod, { includeExtras: assets.some((a) => a.market === "IDX"), liveQuotes, metaFor: (s) => resolveAssetMeta("IDX", s) }),
+    [assets, eod, liveQuotes],
+  );
   const rows = useMemo(
-    () => sortRows(filterRows(allRows, { sector, query }), sort.key, sort.dir),
-    [allRows, sector, query, sort],
+    () => sortRows(filterEodRows(filterRows(allRows, { sector, query }), { decision, flow, combo }), sort.key, sort.dir),
+    [allRows, sector, query, sort, decision, flow, combo],
   );
 
   const toggleSort = (key: ScreenerSortKey) =>
@@ -70,13 +104,25 @@ export function ScreenerTable({ assets, activeKey, onSelect, onOpenChart, sector
             Sektor: {sector} <X className="h-3 w-3" />
           </button>
         )}
+        {hasEod && (
+          <>
+            <FilterGroup label="Keputusan" testId="filter-decision" value={decision} onChange={setDecision} options={[["ALL", "Semua"], ["LAYAK", "LAYAK"], ["TUNGGU", "TUNGGU"], ["HINDARI", "HINDARI"]]} />
+            <FilterGroup label="Aliran" testId="filter-flow" value={flow} onChange={setFlow} options={[["ALL", "Semua"], ["AKUMULASI", "AKUMULASI"], ["NETRAL", "NETRAL"], ["DISTRIBUSI", "DISTRIBUSI"]]} />
+            <FilterGroup label="Combo" testId="filter-combo" value={combo} onChange={setCombo} options={[["ALL", "Semua"], ["GE3", "≥ 3/4"], ["EQ4", "4/4"]]} />
+          </>
+        )}
+        {stamp && (
+          <span data-testid="eod-stamp" title={`${eod!.totalSuccess}/${eod!.totalScanned} saham IDX · sumber Yahoo EOD`}>
+            <Badge tone="accent">{stamp}</Badge>
+          </span>
+        )}
         <span className="num ml-auto text-[10px] text-subtle" data-testid="screener-count">
           {rows.length} / {allRows.length} simbol
         </span>
       </div>
 
       <div className="scrollbar-thin overflow-x-auto">
-        <table className="w-full min-w-[860px] text-xs">
+        <table className="w-full min-w-[980px] text-xs">
           <thead className="sticky top-0 bg-panel">
             <tr className="border-b border-line text-[10px] uppercase tracking-wider text-subtle">
               {COLUMNS.map((c) => (
@@ -113,7 +159,14 @@ export function ScreenerTable({ assets, activeKey, onSelect, onOpenChart, sector
                 className={cn("cursor-pointer border-b border-line/60 last:border-0 hover:bg-hover", activeKey === r.key && "bg-hover")}
               >
                 <td className="max-w-[240px] px-3 py-1.5">
-                  <div className="num font-semibold text-fg">{r.symbol}</div>
+                  <div className="num flex items-center gap-1 font-semibold text-fg">
+                    {r.symbol}
+                    {r.comboScore !== null && r.comboScore >= 3 && (
+                      <span data-testid="combo-badge" title={`Sinyal Combo ${r.comboScore}/4`}>
+                        <Badge tone={r.comboScore === 4 ? "up" : "accent"}>{r.comboScore}/4</Badge>
+                      </span>
+                    )}
+                  </div>
                   <div className="truncate text-[10px] text-subtle">
                     {r.name} · {r.sectorGroup}
                   </div>
@@ -138,6 +191,16 @@ export function ScreenerTable({ assets, activeKey, onSelect, onOpenChart, sector
                 <td className="num px-3 py-1.5 text-right">
                   <span className="font-semibold text-accent">{r.score ?? "—"}</span>
                   {r.quartile === 4 && <span className="ml-1 text-[10px] text-accent">Q4</span>}
+                </td>
+                <td className="px-3 py-1.5">
+                  {r.decisionStatus ? (
+                    <div className="flex flex-wrap gap-1">
+                      <Badge tone={DECISION_TONE[r.decisionStatus]}>{r.decisionStatus}</Badge>
+                      {r.moneyFlowStatus && <Badge tone={FLOW_TONE[r.moneyFlowStatus]}>{r.moneyFlowStatus}</Badge>}
+                    </div>
+                  ) : (
+                    <span className="text-muted">—</span>
+                  )}
                 </td>
                 <td className="px-2 py-1 text-right">
                   <ChartIconButton symbol={r.symbol} onClick={() => onOpenChart(r)} />

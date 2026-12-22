@@ -2,6 +2,7 @@
 
 import { AlertTriangle, CheckCircle2, ShieldCheck, Users, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
+import type { ComboSignalResult } from "@/lib/quant/comboSignal";
 import type { DecisionResult, DecisionStatus, GateSeverity } from "@/lib/quant/decisionGate";
 import type { MoneyFlowStatus, MoneyFlowSummary } from "@/lib/quant/moneyFlow";
 import { VSA_LABEL } from "@/lib/quant/moneyFlow";
@@ -28,10 +29,12 @@ interface DecisionCardProps {
   /** Asal level (mis. "Auto Setup 5m · SCALP"). */
   sourceLabel: string;
   onOpenBandar: () => void;
+  /** Sinyal Combo 4-Way dari Quant harian (null = belum tersedia). */
+  combo?: ComboSignalResult | null;
 }
 
 /** Kartu Keputusan Setup (LAYAK/TUNGGU/HINDARI) + checklist gate + Aliran Uang + tombol Kalkulator Bandar. */
-export function DecisionCard({ decision, moneyFlow, currency, sourceLabel, onOpenBandar }: DecisionCardProps) {
+export function DecisionCard({ decision, moneyFlow, currency, sourceLabel, onOpenBandar, combo }: DecisionCardProps) {
   return (
     <div className="space-y-2 rounded-md border border-line bg-panel-2 p-2.5" data-testid="decision-card" data-status={decision.status}>
       <div className="flex items-center gap-2">
@@ -57,6 +60,28 @@ export function DecisionCard({ decision, moneyFlow, currency, sourceLabel, onOpe
           );
         })}
       </ul>
+
+      {combo && (
+        <div className="border-t border-line pt-2" data-testid="combo-signal" data-score={combo.score}>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] uppercase tracking-wider text-subtle">Sinyal Combo 4-Way</span>
+            <span className="ml-auto">
+              <Badge tone={combo.score === 4 ? "up" : combo.score === 3 ? "accent" : combo.score === 2 ? "warn" : "neutral"}>{combo.label}</Badge>
+            </span>
+          </div>
+          <ul className="mt-1 space-y-0.5">
+            {combo.pillars.map((p) => (
+              <li key={p.id} className="flex items-start gap-1.5 text-[11px]" data-pillar={p.id} data-passed={p.passed}>
+                {p.passed ? <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0 text-up" aria-label="lolos" /> : <XCircle className="mt-px h-3.5 w-3.5 shrink-0 text-subtle" aria-label="belum" />}
+                <span className="min-w-0">
+                  <span className="text-fg">{p.label}</span>
+                  {p.isProxy && <span className="ml-1 rounded-sm border border-line px-1 text-[9px] text-subtle">proxy</span>} <span className="text-muted">· {p.detail}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="border-t border-line pt-2" data-testid="money-flow">
         <div className="flex items-center gap-2">
