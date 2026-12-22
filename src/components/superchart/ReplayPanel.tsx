@@ -23,6 +23,8 @@ import {
   type ReplaySpeed,
   type ReplayState,
 } from "@/lib/replay/engine";
+import type { AdaptiveSetup } from "@/lib/quant/adaptiveSetup";
+import { setupToOrderPct } from "@/lib/quant/setupPolicy";
 import type { TradeMarker } from "./ChartCanvas";
 
 /** Minimal bar histori yang tampil sebelum titik mulai replay. */
@@ -44,6 +46,10 @@ interface ReplayPanelProps {
   currency: string;
   onMarkers: (markers: TradeMarker[] | null) => void;
   onExit: () => void;
+  /** Dipanggil saat replay diulang (Reset / ganti titik mulai), mis. untuk melepas kunci rencana replay. */
+  onRestart?: () => void;
+  /** Auto Setup aktif di chart replay; bila LONG, tombol "Isi SL/TP" menyalin SL% & TP1%. */
+  autoSetup?: AdaptiveSetup | null;
 }
 
 const pct = (v: number, d = 2) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${formatNumber(Math.abs(v), d)}%`;
@@ -86,7 +92,7 @@ function PctInput({ label, value, onChange, testId }: { label: string; value: nu
 }
 
 /** Bar Replay + paper trading manual di bawah kanvas Supercharts. */
-export function ReplayPanel({ bars, index, onIndexChange, market, symbol, interval, decimals, currency, onMarkers, onExit }: ReplayPanelProps) {
+export function ReplayPanel({ bars, index, onIndexChange, market, symbol, interval, decimals, currency, onMarkers, onExit, onRestart, autoSetup }: ReplayPanelProps) {
   const addMany = useJournalStore((s) => s.addMany);
   const [journalMsg, setJournalMsg] = useState<string | null>(null);
   const [cfg, setCfg] = useState<ReplayConfig>(() => defaultReplayConfig(market));
@@ -162,7 +168,9 @@ export function ReplayPanel({ bars, index, onIndexChange, market, symbol, interv
     setStarted(false);
     setPlaying(false);
     setError(null);
+    onRestart?.();
   };
+  const setupPct = setupToOrderPct(autoSetup);
 
   const summary = useMemo(() => (sim ? replaySummary(sim) : null), [sim]);
   const money = (v: number) => `${v < 0 ? "−" : ""}${formatNumber(Math.abs(v), market === "IDX" ? 0 : 2)}`;
@@ -291,6 +299,20 @@ export function ReplayPanel({ bars, index, onIndexChange, market, symbol, interv
             </div>
             <PctInput label="SL" value={slPct} onChange={setSlPct} testId="replay-sl" />
             <PctInput label="TP" value={tpPct} onChange={setTpPct} testId="replay-tp" />
+            {setupPct && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSlPct(setupPct.slPct);
+                  setTpPct(setupPct.tpPct);
+                }}
+                title={`Salin dari Auto Setup LONG: SL ${formatNumber(setupPct.slPct, 2)}% dan TP1 ${formatNumber(setupPct.tpPct, 2)}% dari harga entry`}
+                data-testid="replay-fill-setup"
+                className="h-7 rounded-md border border-line px-2 text-[11px] text-fg hover:bg-hover"
+              >
+                Isi SL/TP
+              </button>
+            )}
             {pos ? (
               <button type="button" onClick={sell} data-testid="replay-sell" className="h-7 rounded-md bg-down px-4 text-xs font-bold text-white hover:opacity-90">
                 SELL

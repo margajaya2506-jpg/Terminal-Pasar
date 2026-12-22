@@ -30,7 +30,8 @@ import { computeCone, type ConePoint } from "@/lib/quant/cone";
 import { formatPct } from "@/lib/format";
 import { INDICATOR_MAP } from "@/lib/ta/catalog";
 import { INTERVAL_DEFAULT_RANGE, applyIntervalChange, applyRangePreset, isIntraday } from "@/lib/superchart/rangeInterval";
-import { compareColor, setupLockKey, useChartStore } from "@/store/useChartStore";
+import { compareColor, setupLockKey, useChartStore, type LockedSetup } from "@/store/useChartStore";
+import { LONG_ONLY_WAIT_TEXT, isLongOnlyWait, replayProgressBars } from "@/lib/quant/setupPolicy";
 import { triggerSound } from "@/store/useSoundStore";
 import { createProgressTracker } from "@/lib/audio/soundFx";
 import type { BacktestResult } from "@/lib/backtest/types";
@@ -85,6 +86,8 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
   const [older, setOlder] = useState<OlderHistory | null>(null);
   const [replay, setReplay] = useState<{ base: string; index: number } | null>(null);
   const [replayMarkers, setReplayMarkers] = useState<TradeMarker[] | null>(null);
+  // Kunci rencana khusus Bar Replay: terpisah dari `chart.lockedSetups` agar lock live tidak tercampur data historis.
+  const [replayLockState, setReplayLockState] = useState<{ base: string; setup: LockedSetup } | null>(null);
 
   const chart = useChartStore();
   const toggles = { cone: chart.coneEnabled, autoSetup: chart.autoSetupEnabled };
@@ -214,46 +217,56 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
     stableSetupRef.current = adaptive;
   }, [adaptive]);
 
-  // Rencana terkunci per simbol & timeframe (tidak dipakai saat Bar Replay).
+  // Rencana terkunci per simbol & timeframe. Saat Bar Replay dipakai kunci lokal replay.
   const lockKey = setupLockKey(key, interval);
-  const lockedSetup = toggles.autoSetup && !replayActive ? (chart.lockedSetups[lockKey] ?? null) : null;
+  const replayLock = replayActive && replayLockState && replayLockState.base === viewKey ? replayLockState.setup : null;
+  const lockedSetup = toggles.autoSetup ? (replayActive ? replayLock : (chart.lockedSetups[lockKey] ?? null)) : null;
   const activeSetup = toggles.autoSetup ? (lockedSetup ?? adaptive) : null;
   const lastBar = displayBars[displayBars.length - 1];
   // Status rencana: candle yang dimulai setelah waktu kunci dipindai high/low-nya; candle saat kunci dibuat hanya lewat
-  // harga terakhir (pergerakan sebelum tombol Kunci ditekan tidak dihitung).
+  // harga terakhir (pergerakan sebelum tombol Kunci ditekan tidak dihitung). Di Bar Replay semua bar setelah candle
+  // acuan dihitung, karena bar replay adalah data historis.
   const setupProgress = useMemo(
     () =>
       lockedSetup && lastBar
         ? evaluateSetupProgress(
             lockedSetup,
             lastBar.close,
-            displayBars.filter((b) => b.time > lockedSetup.anchorTime && b.time * 1000 >= lockedSetup.lockedAt),
+            replayActive
+              ? replayProgressBars(displayBars, lockedSetup)
+              : displayBars.filter((b) => b.time > lockedSetup.anchorTime && b.time * 1000 >= lockedSetup.lockedAt),
           )
         : null,
-    [lockedSetup, lastBar, displayBars],
+    [lockedSetup, lastBar, displayBars, replayActive],
   );
   // Suara transisi status rencana terkunci (edge-triggered): hanya saat status berpindah, tidak saat halaman dimuat,
   // rencana baru dikunci, atau tiap tick live.
   const progressTracker = useRef(createProgressTracker());
-  const planId = lockedSetup ? `${lockKey}|${lockedSetup.lockedAt}` : null;
+  const planId = lockedSetup ? `${lockKey}|${replayActive ? "replay|" : ""}${lockedSetup.lockedAt}` : null;
   const progressStatus = setupProgress?.status ?? null;
   useEffect(() => {
     const sound = progressTracker.current.next(planId, progressStatus);
     if (sound) triggerSound(sound);
   }, [planId, progressStatus]);
   const lockPlan = (setup: AdaptiveSetup) => {
-    chart.lockSetup(lockKey, setup);
+    if (replayActive) {
+      const { key: _k, interval: _i, htf: _h, lockedAt: _l, ...levels } = setup as AdaptiveSetup & { key?: unknown; interval?: unknown; htf?: unknown; lockedAt?: number };
+      setReplayLockState({ base: viewKey, setup: { ...levels, lockedAt: Date.now() } });
+    } else chart.lockSetup(lockKey, setup);
     triggerSound("lock");
   };
   const unlockPlan = () => {
-    chart.unlockSetup(lockKey);
+    if (replayActive) setReplayLockState(null);
+    else chart.unlockSetup(lockKey);
     triggerSound("unlock");
   };
 
   // Pratinjau saat level digeser di chart (label sumbu harga ikut bergerak); disimpan sebagai rencana terkunci saat dilepas.
   const [dragPreview, setDragPreview] = useState<{ lockKey: string; setup: AdaptiveSetup } | null>(null);
   const previewSetup = dragPreview && dragPreview.lockKey === lockKey && activeSetup ? dragPreview.setup : null;
-  const autoSetup = previewSetup ?? activeSetup;
+  // Saham BEI LONG-only: rencana SHORT dari bias otomatis tidak digambar (kecuali pengguna memilih SHORT manual).
+  const longOnlyWait = toggles.autoSetup && isLongOnlyWait(market, activeSetup, chart.setupBiasOverride);
+  const autoSetup = longOnlyWait ? null : (previewSetup ?? activeSetup);
 
   // Multi-Timeframe: bias timeframe besar (HTF) hanya diambil saat Auto Setup aktif; memakai cache client useOhlc.
   const htf = higherTimeframeFor(interval);
@@ -332,7 +345,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           {
             id: "setup",
             label: "⚡ Auto Setup",
-            note: activeSetup ? `${lockedSetup ? "🔒 " : ""}${setupSummary(activeSetup)}` : main.loading ? "memuat…" : "butuh ≥ 22 bar",
+            note: longOnlyWait ? LONG_ONLY_WAIT_TEXT : activeSetup ? `${lockedSetup ? "🔒 " : ""}${setupSummary(activeSetup)}` : main.loading ? "memuat…" : "butuh ≥ 22 bar",
             onRemove: () => chart.setFeature("autoSetup", false),
           },
         ]
@@ -362,6 +375,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
   }, [replayActive, replayMarkers, backtestOpen, markersOn, backtest]);
 
   const toggleReplay = () => {
+    setReplayLockState(null);
     if (replayActive) {
       setReplay(null);
       setReplayMarkers(null);
@@ -401,6 +415,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           if (!backtestOpen && replayActive) {
             setReplay(null);
             setReplayMarkers(null);
+            setReplayLockState(null);
             setResetToken((n) => n + 1);
           }
           setBacktestOpen((o) => !o);
@@ -484,9 +499,13 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                   toggles.autoSetup
                     ? {
                         locked: lockedSetup !== null,
-                        disabled: replayActive || (!lockedSetup && !adaptive),
-                        title: replayActive
-                          ? "Kunci rencana tidak tersedia saat Bar Replay"
+                        disabled: !lockedSetup && (!adaptive || longOnlyWait),
+                        title: longOnlyWait && !lockedSetup
+                          ? "Saham BEI LONG-only: tunggu reversal, atau pilih SHORT manual untuk analisis"
+                          : replayActive
+                          ? lockedSetup
+                            ? `Level replay dikunci dari candle acuan ${anchorLabel(lockedSetup.anchorTime, interval)}; Next +1 tidak menggeser level. Klik untuk membuka kunci.`
+                            : "Kunci Entry/SL/TP1/TP2 dari candle replay saat ini agar tidak ikut bergeser saat Next +1."
                           : lockedSetup
                             ? `Level dikunci dari candle acuan ${anchorLabel(lockedSetup.anchorTime, interval)}, jadi tidak ikut bergeser mengikuti harga live. Klik untuk membuka kunci. Mengganti gaya atau arah juga membuka kunci.`
                             : adaptive
@@ -501,6 +520,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                     : undefined
                 }
                 longOnlyHint={toggles.autoSetup && market === "IDX"}
+                longOnlyWait={longOnlyWait ? LONG_ONLY_WAIT_TEXT : undefined}
                 mtf={
                   toggles.autoSetup && htf && activeSetup
                     ? alignment && htfBias
@@ -513,7 +533,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
               <SetupOverlay
                 engine={engine}
                 bars={chartBars}
-                setup={activeSetup}
+                setup={longOnlyWait ? null : activeSetup}
                 market={market}
                 decimals={decimals}
                 locked={lockedSetup !== null}
@@ -540,6 +560,8 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           currency={asset?.currency ?? ""}
           onMarkers={setReplayMarkers}
           onExit={toggleReplay}
+          onRestart={() => setReplayLockState(null)}
+          autoSetup={autoSetup}
         />
       )}
       {backtestOpen && !replayActive && (
@@ -571,6 +593,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
         }}
         onReset={() => {
           chart.resetScale();
+          setReplayLockState(null);
           setResetToken((n) => n + 1);
         }}
       />

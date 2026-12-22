@@ -152,7 +152,7 @@ describe("searchSymbols", () => {
     expect(res.providers).toEqual({ yahoo: "error", binance: "error" });
     expect(res.results[0].key).toBe("IDX:BBCA");
     const hang = await searchSymbols("bbri", "ALL", {
-      ...deps((u) => new Promise<Response>((_, rej) => setTimeout(() => rej(new Error("timeout")), 10))),
+      ...deps(() => new Promise<Response>((_, rej) => setTimeout(() => rej(new Error("timeout")), 10))),
       timeoutMs: 5,
     });
     expect(hang.results[0].key).toBe("IDX:BBRI");

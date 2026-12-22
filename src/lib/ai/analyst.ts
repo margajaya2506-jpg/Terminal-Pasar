@@ -476,7 +476,7 @@ export function parseLlmJson(text: string): { summary: string; strengths: string
 export type AiEnv = Partial<Record<"GEMINI_API_KEY" | "GEMINI_MODEL" | "OPENAI_API_KEY" | "OPENAI_BASE_URL" | "OPENAI_MODEL" | "ANTHROPIC_API_KEY" | "ANTHROPIC_MODEL", string | undefined>>;
 
 export const DEFAULT_MODELS: Record<AiProvider, string> = {
-  gemini: "gemini-2.5-flash",
+  gemini: "gemini-3.5-flash-lite",
   openai: "gpt-4o-mini",
   anthropic: "claude-opus-5-6",
 };
@@ -502,7 +502,7 @@ export async function callProvider(provider: AiProvider, prompt: { system: strin
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: prompt.system }] },
         contents: [{ role: "user", parts: [{ text: prompt.user }] }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0.3, maxOutputTokens: 4096 },
+        generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4096 },
       }),
     });
     if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);

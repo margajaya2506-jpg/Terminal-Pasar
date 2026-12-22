@@ -9,6 +9,7 @@ import { updateSetupLevel, type AdaptiveSetup, type SetupLevelField } from "@/li
 import { cn } from "@/lib/cn";
 import type { ChartEngine } from "./ChartCanvas";
 import { useSyncRemeasure } from "./remeasure";
+import { LABEL_LEFT_PAD, LABEL_SAFE_RIGHT_PAD, fitSetupLabel, setupLabelMode } from "./setupLabels";
 
 interface SetupOverlayProps {
   engine: ChartEngine | null;
@@ -241,7 +242,7 @@ export function SetupOverlay({ engine, bars, setup, market, decimals, locked = f
   const tp2Zone = band(y1, y2);
   const slZone = band(yE, yS);
   const price = (v: number) => formatNumber(v, decimals);
-  const tx = x1 + 6;
+  const tx = x1 + LABEL_LEFT_PAD;
   const long = view.bias === "LONG";
   // Label diletakkan di dalam zona, menempel ke garis terjauh dari Entry.
   const inside = (lineY: number, zone: { top: number; h: number }) => (lineY <= zone.top + 0.5 ? lineY + 11 : lineY - 3);
@@ -253,6 +254,16 @@ export function SetupOverlay({ engine, bars, setup, market, decimals, locked = f
     sl: `SL · ${price(view.stopLoss)} (${signedPct(view.slPct)})`,
   };
   const lineY: Record<SetupLevelField, number> = { entry: yE, stopLoss: yS, target1: y1, target2: y2 };
+  // Kotak sempit (dekat tepi kanan): label ringkas atau disembunyikan, selalu dipotong sebelum padding kanan aman.
+  const labelMode = setupLabelMode(w);
+  const shown = {
+    tp2: fitSetupLabel(labels.tp2, "TP2", w),
+    tp1: fitSetupLabel(labels.tp1, "TP1", w),
+    entry: fitSetupLabel(labels.entry, `ENTRY${locked ? " 🔒" : ""}`, w),
+    sl: fitSetupLabel(labels.sl, "SL", w),
+  };
+  const clipId = `setup-label-clip-${Math.round(x1)}-${Math.round(w)}`;
+  const labelClass = "overflow-hidden text-ellipsis whitespace-nowrap";
 
   return (
     // pointer-events-none: kotak tidak boleh menelan drag pan / wheel zoom kanvas Lightweight Charts.
@@ -275,21 +286,40 @@ export function SetupOverlay({ engine, bars, setup, market, decimals, locked = f
           <line x1={x1} x2={x2} y1={yS} y2={yS} stroke={RED} strokeWidth={1.5} />
           <line x1={x1} x2={x2} y1={yE} y2={yE} stroke={ACCENT} strokeWidth={2} />
         </g>
-        <g className="pointer-events-none select-none" fontSize={10} fontWeight={600} style={{ fontVariantNumeric: "tabular-nums" }}>
-          {tp2Zone.h >= LABEL_MIN_ZONE && (
-            <text data-label="tp2" x={tx} y={inside(y2, tp2Zone)} fill={GREEN}>
-              {labels.tp2}
+        <defs>
+          <clipPath id={clipId}>
+            <rect x={x1} y={0} width={Math.max(0, w - LABEL_SAFE_RIGHT_PAD)} height={size.height} />
+          </clipPath>
+        </defs>
+        <g
+          className="pointer-events-none select-none"
+          fontSize={10}
+          fontWeight={600}
+          style={{ fontVariantNumeric: "tabular-nums" }}
+          clipPath={`url(#${clipId})`}
+          data-testid="setup-labels"
+          data-label-mode={labelMode}
+        >
+          {tp2Zone.h >= LABEL_MIN_ZONE && shown.tp2 && (
+            <text data-label="tp2" x={tx} y={inside(y2, tp2Zone)} fill={GREEN} className={labelClass} data-full={labels.tp2}>
+              {shown.tp2}
             </text>
           )}
-          <text data-label="tp1" x={tx} y={tp1Zone.h >= LABEL_MIN_ZONE ? inside(y1, tp1Zone) : y1 + (long ? -3 : 11)} fill={GREEN}>
-            {labels.tp1}
-          </text>
-          <text data-label="entry" x={tx} y={long ? yE + 11 : yE - 3} fill={ACCENT}>
-            {labels.entry}
-          </text>
-          <text data-label="sl" x={tx} y={slZone.h >= LABEL_MIN_ZONE ? inside(yS, slZone) : yS + (long ? 11 : -3)} fill={RED}>
-            {labels.sl}
-          </text>
+          {shown.tp1 && (
+            <text data-label="tp1" x={tx} y={tp1Zone.h >= LABEL_MIN_ZONE ? inside(y1, tp1Zone) : y1 + (long ? -3 : 11)} fill={GREEN} className={labelClass} data-full={labels.tp1}>
+              {shown.tp1}
+            </text>
+          )}
+          {shown.entry && (
+            <text data-label="entry" x={tx} y={long ? yE + 11 : yE - 3} fill={ACCENT} className={labelClass} data-full={labels.entry}>
+              {shown.entry}
+            </text>
+          )}
+          {shown.sl && (
+            <text data-label="sl" x={tx} y={slZone.h >= LABEL_MIN_ZONE ? inside(yS, slZone) : yS + (long ? 11 : -3)} fill={RED} className={labelClass} data-full={labels.sl}>
+              {shown.sl}
+            </text>
+          )}
         </g>
         {editable &&
           LEVELS.map(({ field, label }) => {

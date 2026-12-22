@@ -46,12 +46,14 @@ interface ChartLegendProps {
   decision?: { status: "LAYAK" | "TUNGGU" | "HINDARI"; title: string; moneyFlow: { status: "AKUMULASI" | "NETRAL" | "DISTRIBUSI"; score: number } | null };
   /** Saham IDX: tandai bahwa Auto mengikuti aturan LONG-only BEI. */
   longOnlyHint?: boolean;
+  /** Teks HUD saat bias otomatis SHORT di saham BEI: kotak posisi tidak digambar. */
+  longOnlyWait?: string;
   /** Tombol Kunci Rencana + status live terhadap rencana terkunci. */
   setupLock?: { locked: boolean; disabled?: boolean; title: string; onToggle: () => void; progress?: SetupProgress | null };
 }
 
 /** Legend mengambang kiri atas: SYMBOL · INTERVAL, status, OHLCV & %Chg (ikut crosshair), chip aktif. */
-export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay, setupMode, setupBias, mtf, decision, longOnlyHint, setupLock }: ChartLegendProps) {
+export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay, setupMode, setupBias, mtf, decision, longOnlyHint, longOnlyWait, setupLock }: ChartLegendProps) {
   const fmt = (v: number) => formatPrice({ decimals }, v);
   const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
   return (
@@ -130,6 +132,11 @@ export function ChartLegend({ symbol, interval, decimals, status, loading, bar, 
             </button>
           )}
           {setupLock?.locked && setupLock.progress && <ProgressBadge progress={setupLock.progress} />}
+          {longOnlyWait && (
+            <span title="Bias otomatis SHORT: saham BEI tidak bisa short di pasar reguler, jadi kotak posisi tidak digambar. Pilih SHORT manual bila ingin melihat level untuk analisis." data-testid="long-only-wait" className="cursor-help rounded-sm border border-warn/50 bg-panel/90 px-1 py-px text-[10px] font-semibold text-warn">
+              {longOnlyWait}
+            </span>
+          )}
           {longOnlyHint && (
             <span title={LONG_ONLY_TITLE} data-testid="long-only-hint" className="cursor-help rounded-sm border border-line bg-panel/90 px-1 py-px text-[10px] text-muted">
               BEI · LONG-only

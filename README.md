@@ -20,6 +20,7 @@ npm run dev        # http://localhost:3000
 | `npm run build` | build produksi (termasuk cek TypeScript) |
 | `npm run start` | jalankan hasil build |
 | `npm run typecheck` | cek TypeScript saja |
+| `npm run lint` | lint tanpa dependensi tambahan: TypeScript strict + larangan variabel tak terpakai, plus aturan teks (`debugger`, `console.log`, `.only(`, `target="_blank"` tanpa `rel`, pola kunci API). Proyek ini tidak memasang ESLint. |
 | `npm test` | unit test (Vitest) |
 
 Aplikasi berjalan penuh tanpa variabel lingkungan apa pun: harga memakai Binance/Yahoo bila bisa
@@ -232,7 +233,9 @@ sedang tampil di chart (minimal 60 bar), long-only, satu posisi sekaligus.
 
 - **Strategi:** EMA Cross 9/21; RSI Reversion (masuk saat RSI14 naik melewati 30, keluar saat RSI > 65);
   Breakout 20 (Donchian 20 masuk / 10 keluar); Triple Barrier (TP +2,5×ATR, SL −1,25×ATR, batas waktu 20 bar,
-  masuk saat close > EMA20 > SMA50, RSI > 50, histogram MACD > 0).
+  masuk saat close > EMA20 > SMA50, RSI > 50, histogram MACD > 0); **IDX Pullback & Akumulasi** (v1.1, warmup 50 bar:
+  tren sehat close > SMA50 atau EMA20 ≥ 98,5% SMA50, RSI14 sempat < 45 di 3 bar sebelumnya lalu memantul dengan close naik,
+  CMF20 > 0 kecuali volume nol; SL −1,75×ATR, TP +3×ATR, keluar saat RSI > 72 atau setelah 25 bar).
 - **Tanpa look-ahead:** sinyal di close bar i, eksekusi di open bar i+1. Gap melewati SL/TP keluar di open.
   SL dan TP tersentuh di candle yang sama → dihitung SL. Posisi terbuka ditutup di close terakhir (alasan END).
 - **Default:** modal IDX Rp100.000.000, US/crypto 10.000; mode Risk 2% per trade (atau alokasi % ekuitas);
@@ -293,7 +296,9 @@ terakhir). Candle stream yang sudah tutup kini disimpan (`nextStreamState`, maks
 **KENA TP1**, **KENA TP2**, atau **KENA SL**. Bila SL dan TP tersentuh di candle yang sama, SL dihitung lebih dulu
 (konservatif); TP1 yang sudah tersentuh tidak turun kembali ke AKTIF. Status memindai high/low candle yang dimulai setelah
 waktu kunci, ditambah harga terakhir. Mengganti gaya (Scalp/Swing/…) atau arah (LONG/SHORT/Auto) membuka kunci otomatis.
-Kunci tidak tersedia selama Bar Replay (rencana tersimpan tetap utuh).
+Selama Bar Replay (v1.1) tombol Kunci memakai kunci lokal replay yang terpisah dari kunci live: level tidak bergeser saat
+**Next +1**, progres dihitung dari semua bar replay setelah candle acuan, dan kunci replay dilepas saat keluar Replay
+atau menekan Reset. Tombol **Isi SL/TP** di panel replay menyalin SL% dan TP1% Auto Setup LONG ke form order virtual.
 
 **Kotak posisi & geser level (`SetupOverlay.tsx`).** Auto Setup tampil sebagai kotak bergaya Long/Short Position: dari
 candle acuan (`anchorTime`, dijepit ke tepi kiri bila sudah keluar layar) sampai tepi kanan area plot, zona hijau
@@ -369,8 +374,11 @@ VSA −10…+10): ≥ 60 AKUMULASI, ≤ 40 DISTRIBUSI. Disertakan di `QuantRun` 
 
 ARA/ARB dicek di 3 bar harian terakhir: perubahan ≥ 90% batas ARA (≤ Rp200 35%, ≤ Rp5.000 25%, > Rp5.000 20%) atau
 ≤ −13,5% (90% dari ARB 15%), atau candle terkunci (high = low) dengan perubahan ≥ 10%. Di Supercharts level berasal dari
-Auto Setup aktif; di Markets dari level Quant harian. Mode Auto untuk saham IDX diberi penanda **BEI · LONG-only**: bias
-SHORT otomatis tetap digambar sebagai penanda downtrend, dan gate menandainya HINDARI.
+Auto Setup aktif; di Markets dari level Quant harian. Mode Auto untuk saham IDX diberi penanda **BEI · LONG-only**. Sejak
+v1.1, bias SHORT otomatis di saham IDX tidak digambar sebagai kotak posisi maupun garis SL/TP; HUD menampilkan
+**Downtrend · Tunggu Reversal (BEI LONG-only)** dan gate tetap menandainya HINDARI. Pilih SHORT manual bila ingin melihat
+level untuk analisis teknikal. Label di dalam kotak dipersingkat (`SL`, `ENTRY`, `TP1`, `TP2`) bila kotak < 210 px,
+disembunyikan bila < 110 px, dan selalu dipotong sebelum padding kanan aman agar tidak menimpa badge sumbu harga.
 
 ### Mode Pasar IHSG (`src/lib/quant/marketRegime.ts`)
 
@@ -554,7 +562,7 @@ Bila sumber tidak dapat dijangkau, aplikasi memakai data cadangan dan menandainy
 range ↔ interval, drawing, Quant Engine (scoring, pola, triple-barrier, cone, service), macro (filter wilayah/tenor
 Bond Yields, KPI Consensus Accuracy, skala warna inflasi, geometri peta, dataset & adapter), dan auth store
 (sign in, sign out, favorit per akun, persistensi), pencarian universal (filter kategori, dedupe, pemetaan `.JK` → IDX,
-fallback saat provider gagal), resolver ticker dinamis di ohlc/quant, serta Strategy Backtester (4 strategi, biaya
+fallback saat provider gagal), resolver ticker dinamis di ohlc/quant, serta Strategy Backtester (5 strategi, biaya
 beli/jual, lot 100 IDX, SL menang bila SL & TP di candle yang sama, KPI dan equity curve). Fase 8 menambah test Bar Replay
 (BUY/SELL, lot 100, fee, SL/TP otomatis, rekap Win/Loss), `compareAllStrategies`, range default baru, batch `endTime`
 Binance + penggabungan tanpa duplikasi, dan parser stream kline. Fase 9 menambah test Auto Setup adaptif (SCALP vs SWING,

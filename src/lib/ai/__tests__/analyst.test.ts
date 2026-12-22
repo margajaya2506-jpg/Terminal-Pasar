@@ -165,7 +165,9 @@ describe("prompt & provider", () => {
     const [url, init] = fetchImpl.mock.calls[0];
     expect(url).toBe(`https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_MODELS.gemini}:generateContent`);
     expect((init!.headers as Record<string, string>)["x-goog-api-key"]).toBe("g-key");
-    expect(JSON.parse(init!.body as string).generationConfig.responseMimeType).toBe("application/json");
+    expect(DEFAULT_MODELS.gemini).toBe("gemini-3.5-flash-lite");
+    const gen = JSON.parse(init!.body as string).generationConfig;
+    expect(gen).toEqual({ responseMimeType: "application/json", maxOutputTokens: 4096 }); // tanpa temperature
     expect(r).toMatchObject({ provider: "gemini", model: DEFAULT_MODELS.gemini, summary: "Narasi LLM", strengths: ["Kuat"], risks: ["Risiko"] });
     expect(r.levels).toMatchObject({ entry: 9_850, note: "Catatan level" });
     expect(r.disclaimer).toBe(AI_DISCLAIMER);

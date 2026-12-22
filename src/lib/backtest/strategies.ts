@@ -1,5 +1,5 @@
 /**
- * Empat strategi backtest. Semua sinyal hanya memakai data s.d. close bar `i`;
+ * Lima strategi backtest. Semua sinyal hanya memakai data s.d. close bar `i`;
  * engine mengeksekusinya di open bar `i + 1` (tanpa look-ahead).
  */
 import type { OhlcBar } from "@/data/types";
@@ -23,6 +23,41 @@ export const DONCHIAN_ENTRY = 20;
 export const DONCHIAN_EXIT = 10;
 export const RSI_ENTRY = 30;
 export const RSI_EXIT = 65;
+
+/** Parameter IDX Pullback & Akumulasi. */
+export const PB_WARMUP = 50;
+export const PB_RSI_DIP = 45;
+export const PB_RSI_EXIT = 72;
+export const PB_SL_ATR = 1.75;
+export const PB_TP_ATR = 3.0;
+export const PB_MAX_BARS = 25;
+export const PB_CMF_PERIOD = 20;
+export const PB_EMA_TOLERANCE = 0.985;
+
+/**
+ * Chaikin Money Flow `period` bar s.d. bar `i` (inklusif). `null` bila bar belum cukup
+ * atau total volume 0 (mis. indeks tanpa volume).
+ */
+export function chaikinMoneyFlow(bars: readonly OhlcBar[], period = PB_CMF_PERIOD): (number | null)[] {
+  const out: (number | null)[] = new Array(bars.length).fill(null);
+  let mfv = 0;
+  let vol = 0;
+  const flow = (b: OhlcBar) => {
+    const range = b.high - b.low;
+    const v = b.volume ?? 0;
+    return range > 0 ? (((b.close - b.low) - (b.high - b.close)) / range) * v : 0;
+  };
+  for (let i = 0; i < bars.length; i++) {
+    mfv += flow(bars[i]);
+    vol += bars[i].volume ?? 0;
+    if (i >= period) {
+      mfv -= flow(bars[i - period]);
+      vol -= bars[i - period].volume ?? 0;
+    }
+    if (i >= period - 1 && vol > 1e-9) out[i] = mfv / vol;
+  }
+  return out;
+}
 
 export const STRATEGIES: Record<StrategyId, StrategyDef> = {
   EMA_CROSS: {
@@ -117,6 +152,59 @@ export const STRATEGIES: Record<StrategyId, StrategyDef> = {
           return x === null ? { stopLoss: null, takeProfit: null } : { stopLoss: entryPrice - TB_SL_ATR * x, takeProfit: entryPrice + TB_TP_ATR * x };
         },
         maxBars: TB_MAX_BARS,
+        atr: (i) => v(a, i),
+      };
+    },
+  },
+  IDX_PULLBACK: {
+    id: "IDX_PULLBACK",
+    label: "IDX Pullback & Akumulasi",
+    description:
+      "Entry saat tren masih sehat (close > SMA 50 atau EMA 20 ≥ 98,5% SMA 50), RSI sempat turun di bawah 45 dalam 3 bar terakhir lalu memantul, dan CMF 20 positif. Exit di SL −1,75×ATR, TP +3×ATR, RSI > 72, atau setelah 25 bar.",
+    prepare(bars) {
+      const c = bars.map((b) => b.close);
+      const e20 = ema(c, 20);
+      const s50 = sma(c, 50);
+      const r = rsi(c, 14);
+      const a = atr(bars, 14);
+      const cmf = chaikinMoneyFlow(bars, PB_CMF_PERIOD);
+      /** Volume 20 bar terakhir nol → filter akumulasi tidak memblokir. */
+      const noVolume = (i: number) => {
+        for (let k = Math.max(0, i - PB_CMF_PERIOD + 1); k <= i; k++) if ((bars[k].volume ?? 0) > 0) return false;
+        return true;
+      };
+      const healthyTrend = (i: number) => {
+        const s = v(s50, i);
+        const e = v(e20, i);
+        if (s === null) return false;
+        return c[i] > s || (e !== null && e >= s * PB_EMA_TOLERANCE);
+      };
+      const pullbackRebound = (i: number) => {
+        const now = v(r, i);
+        const prev = v(r, i - 1);
+        if (now === null || prev === null || i < 3) return false;
+        let min = Infinity;
+        for (let k = i - 3; k <= i - 1; k++) {
+          const x = v(r, k);
+          if (x === null) return false;
+          min = Math.min(min, x);
+        }
+        return min < PB_RSI_DIP && now > prev && c[i] > c[i - 1];
+      };
+      const accumulation = (i: number) => {
+        const m = v(cmf, i);
+        if (m === null) return noVolume(i);
+        return m > 0;
+      };
+      return {
+        warmup: PB_WARMUP,
+        entry: (i) => i >= PB_WARMUP && healthyTrend(i) && pullbackRebound(i) && accumulation(i),
+        exit: (i) => (v(r, i) ?? 0) > PB_RSI_EXIT,
+        levels: (i, entryPrice) => {
+          const x = v(a, i);
+          return x === null ? { stopLoss: null, takeProfit: null } : { stopLoss: entryPrice - PB_SL_ATR * x, takeProfit: entryPrice + PB_TP_ATR * x };
+        },
+        maxBars: PB_MAX_BARS,
         atr: (i) => v(a, i),
       };
     },
