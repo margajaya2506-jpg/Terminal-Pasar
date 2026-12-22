@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChartInterval, OhlcBar } from "@/data/types";
 import { atr } from "@/lib/ta/indicators";
-import { MIN_SETUP_BARS, SETUP_MULTIPLIERS, computeAdaptiveSetup, evaluateMtfAlignment, higherTimeframeFor, localBias, modeForInterval, setupSummary, tickStep } from "../adaptiveSetup";
+import { CLOSED_CANDLE_GRACE_SEC, MIN_SETUP_BARS, SETUP_MULTIPLIERS, computeAdaptiveSetup, evaluateMtfAlignment, evaluateSetupProgress, sameSetup, setupBars, type AdaptiveSetup, higherTimeframeFor, localBias, modeForInterval, setupSummary, tickStep } from "../adaptiveSetup";
 import { idxTickSize } from "../ticks";
 
 /** Deret naik dengan range candle `range` (ATR ≈ range). */
@@ -131,5 +131,156 @@ describe("Multi-Timeframe & arah manual", () => {
     // Contoh nyata: 15m turun (SHORT) di dalam tren 1H naik (LONG) → counter-trend.
     const ltf = computeAdaptiveSetup({ bars: trend(60, 2_400, -1, 3), interval: "15m", market: "US", decimals: 2 })!;
     expect(evaluateMtfAlignment(ltf.bias, localBias(trend(60, 2_000, 5, 10)))).toBe("COUNTER_TREND");
+  });
+});
+
+describe("useClosedCandle (level dari candle yang sudah tutup)", () => {
+  const base = trend(80, 1_000, 2, 12, 300);
+  /** Candle live terakhir dengan close/high/low berubah-ubah seperti tick WebSocket/polling. */
+  const withLive = (close: number): OhlcBar[] => {
+    const prev = base[base.length - 1];
+    return [...base, { time: prev.time + 300, open: prev.close, high: Math.max(prev.close, close) + 3, low: Math.min(prev.close, close) - 3, close, volume: 500 }];
+  };
+  const opts = { interval: "5m" as ChartInterval, market: "US" as const, decimals: 2, useClosedCandle: true };
+
+  it("Entry/SL/TP identik meski close candle live berubah-ubah", () => {
+    const ref = computeAdaptiveSetup({ ...opts, bars: withLive(1_160) })!;
+    for (const close of [1_100, 1_158.37, 1_175, 1_210.5, 1_140]) {
+      const s = computeAdaptiveSetup({ ...opts, bars: withLive(close) })!;
+      expect({ entry: s.entry, stopLoss: s.stopLoss, target1: s.target1, target2: s.target2, atr: s.atr, bias: s.bias }).toEqual({
+        entry: ref.entry,
+        stopLoss: ref.stopLoss,
+        target1: ref.target1,
+        target2: ref.target2,
+        atr: ref.atr,
+        bias: ref.bias,
+      });
+      expect(sameSetup(ref, s)).toBe(true);
+    }
+    expect(ref.entry).toBe(base[base.length - 1].close);
+    expect(ref.anchorTime).toBe(base[base.length - 1].time);
+  });
+
+  it("tanpa useClosedCandle level mengikuti candle terakhir (perilaku Bar Replay)", () => {
+    const a = computeAdaptiveSetup({ ...opts, useClosedCandle: false, bars: withLive(1_150) })!;
+    const b = computeAdaptiveSetup({ ...opts, useClosedCandle: false, bars: withLive(1_190) })!;
+    expect(a.entry).toBe(1_150);
+    expect(b.entry).toBe(1_190);
+    expect(b.anchorTime).toBe(withLive(1_190).at(-1)!.time);
+    expect(sameSetup(a, b)).toBe(false);
+  });
+
+  it("bar pas MIN_SETUP_BARS tidak dipotong; candle yang sudah lewat masa intervalnya tetap dipakai", () => {
+    const few = trend(MIN_SETUP_BARS, 100, 1, 2);
+    expect(setupBars({ bars: few, interval: "1D", useClosedCandle: true })).toHaveLength(MIN_SETUP_BARS);
+    const daily = trend(40, 100, 1, 2);
+    const last = daily[daily.length - 1];
+    expect(setupBars({ bars: daily, interval: "1D", useClosedCandle: true, nowSec: last.time + 3_600 })).toHaveLength(39);
+    expect(setupBars({ bars: daily, interval: "1D", useClosedCandle: true, nowSec: last.time + 86_400 })).toHaveLength(39);
+    expect(setupBars({ bars: daily, interval: "1D", useClosedCandle: true, nowSec: last.time + 86_400 + CLOSED_CANDLE_GRACE_SEC })).toHaveLength(40);
+  });
+});
+
+describe("evaluateSetupProgress", () => {
+  const long = { bias: "LONG" as const, entry: 100, stopLoss: 95, target1: 110, target2: 120 };
+  const short = { bias: "SHORT" as const, entry: 100, stopLoss: 105, target1: 90, target2: 80 };
+  const bar = (time: number, low: number, high: number) => ({ time, low, high });
+
+  it("LONG: ACTIVE dengan unrealizedPct bertanda", () => {
+    expect(evaluateSetupProgress(long, 100.8)).toEqual({ status: "ACTIVE", unrealizedPct: 0.8, hitTime: null });
+    expect(evaluateSetupProgress(long, 98, [bar(1, 97, 103)])).toMatchObject({ status: "ACTIVE", unrealizedPct: -2 });
+  });
+
+  it("LONG: HIT_TP1, HIT_TP2, HIT_SL", () => {
+    expect(evaluateSetupProgress(long, 108, [bar(1, 99, 111)])).toMatchObject({ status: "HIT_TP1", hitTime: 1 });
+    expect(evaluateSetupProgress(long, 110.5)).toMatchObject({ status: "HIT_TP1", hitTime: null });
+    expect(evaluateSetupProgress(long, 115, [bar(1, 99, 111), bar(2, 109, 121)])).toMatchObject({ status: "HIT_TP2", hitTime: 2 });
+    expect(evaluateSetupProgress(long, 96, [bar(1, 94.5, 101)])).toMatchObject({ status: "HIT_SL", hitTime: 1, unrealizedPct: -4 });
+    expect(evaluateSetupProgress(long, 94)).toMatchObject({ status: "HIT_SL" });
+  });
+
+  it("LONG: SL dan TP tersentuh di bar yang sama → HIT_SL (konservatif)", () => {
+    expect(evaluateSetupProgress(long, 112, [bar(1, 94, 121)])).toMatchObject({ status: "HIT_SL", hitTime: 1 });
+    expect(evaluateSetupProgress(long, 112, [bar(1, 94, 111)])).toMatchObject({ status: "HIT_SL" });
+  });
+
+  it("LONG: TP1 tercatat lebih dulu tidak turun lagi saat harga kembali ke SL", () => {
+    expect(evaluateSetupProgress(long, 94, [bar(1, 99, 111), bar(2, 93, 100)])).toMatchObject({ status: "HIT_TP1", hitTime: 1 });
+  });
+
+  it("SHORT: ACTIVE, HIT_TP1, HIT_TP2, HIT_SL, dan aturan konservatif", () => {
+    expect(evaluateSetupProgress(short, 99)).toMatchObject({ status: "ACTIVE", unrealizedPct: 1 });
+    expect(evaluateSetupProgress(short, 101, [bar(1, 98, 102)])).toMatchObject({ status: "ACTIVE", unrealizedPct: -1 });
+    expect(evaluateSetupProgress(short, 92, [bar(1, 89.5, 101)])).toMatchObject({ status: "HIT_TP1", hitTime: 1 });
+    expect(evaluateSetupProgress(short, 85, [bar(1, 89, 101), bar(2, 79, 90)])).toMatchObject({ status: "HIT_TP2", hitTime: 2 });
+    expect(evaluateSetupProgress(short, 104, [bar(1, 99, 105.5)])).toMatchObject({ status: "HIT_SL", hitTime: 1 });
+    expect(evaluateSetupProgress(short, 95, [bar(1, 79, 106)])).toMatchObject({ status: "HIT_SL", hitTime: 1 });
+  });
+
+  it("hasil dari computeAdaptiveSetup bisa langsung dievaluasi", () => {
+    const s = computeAdaptiveSetup({ bars: trend(60, 500, 1, 6), interval: "1D", market: "US", decimals: 2 })!;
+    expect(evaluateSetupProgress(s, s.entry).status).toBe("ACTIVE");
+    expect(evaluateSetupProgress(s, s.target2).status).toBe("HIT_TP2");
+    expect(evaluateSetupProgress(s, s.stopLoss).status).toBe("HIT_SL");
+  });
+});
+
+describe("useChartStore lockSetup / unlockSetup", () => {
+  const mem = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => void mem.set(k, String(v)),
+    removeItem: (k: string) => void mem.delete(k),
+    clear: () => mem.clear(),
+    key: (i: number) => [...mem.keys()][i] ?? null,
+    get length() {
+      return mem.size;
+    },
+  });
+  let S: typeof import("@/store/useChartStore");
+  const setupA = computeAdaptiveSetup({ bars: trend(60, 500, 1, 6), interval: "1D", market: "US", decimals: 2 })!;
+  const setupB = computeAdaptiveSetup({ bars: trend(60, 900, 2, 10, 3_600), interval: "1H", market: "US", decimals: 2 })!;
+
+  beforeAll(async () => {
+    S = await import("@/store/useChartStore");
+  });
+  beforeEach(() => {
+    mem.clear();
+    S.useChartStore.setState({ lockedSetups: {} });
+  });
+
+  it("kunci per `${assetKey}:${interval}` dan buka kunci", () => {
+    const kD = S.setupLockKey("US:AAPL", "1D");
+    const kH = S.setupLockKey("US:AAPL", "1H");
+    expect(kD).toBe("US:AAPL:1D");
+    S.useChartStore.getState().lockSetup(kD, setupA, 1_000);
+    S.useChartStore.getState().lockSetup(kH, setupB, 2_000);
+    const locked = S.useChartStore.getState().lockedSetups;
+    expect(Object.keys(locked).sort()).toEqual([kD, kH]);
+    expect(locked[kD]).toEqual({ ...setupA, lockedAt: 1_000 });
+    expect(locked[kH].entry).toBe(setupB.entry);
+    S.useChartStore.getState().unlockSetup(kD);
+    expect(Object.keys(S.useChartStore.getState().lockedSetups)).toEqual([kH]);
+    S.useChartStore.getState().unlockSetup("US:MSFT:1D");
+    expect(Object.keys(S.useChartStore.getState().lockedSetups)).toEqual([kH]);
+  });
+
+  it("snapshot hanya level AdaptiveSetup (tanpa key/interval/htf) dan disimpan ke localStorage", () => {
+    const live = { ...setupA, key: "US:AAPL", interval: "1D" as const, htf: null };
+    S.useChartStore.getState().lockSetup("US:AAPL:1D", live as AdaptiveSetup, 5);
+    const saved = S.useChartStore.getState().lockedSetups["US:AAPL:1D"] as unknown as Record<string, unknown>;
+    expect("key" in saved || "htf" in saved || "interval" in saved).toBe(false);
+    const persisted = JSON.parse(mem.get("terminal-pasar:chart") ?? "{}");
+    expect(persisted.state.lockedSetups["US:AAPL:1D"].lockedAt).toBe(5);
+  });
+
+  it("maksimal 50 kunci terbaru", () => {
+    for (let i = 0; i < 55; i++) S.useChartStore.getState().lockSetup(`IDX:S${i}:1D`, setupA, 1_000 + i);
+    const keys = Object.keys(S.useChartStore.getState().lockedSetups);
+    expect(keys).toHaveLength(S.MAX_LOCKED_SETUPS);
+    expect(keys).not.toContain("IDX:S0:1D");
+    expect(keys).not.toContain("IDX:S4:1D");
+    expect(keys).toContain("IDX:S5:1D");
+    expect(keys).toContain("IDX:S54:1D");
   });
 });

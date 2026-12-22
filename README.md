@@ -261,6 +261,23 @@ HTF lewat `useOhlc` (cache client 60 detik), lalu membandingkan arah setup denga
 berlawanan (dengan tooltip). Selama Bar Replay hanya candle HTF yang sudah tutup sebelum bar terakhir yang dipakai.
 Arah manual tersimpan dan langsung memperbarui garis chart serta Position Sizer.
 
+**Level stabil dari candle tutup.** Saat pasar live, `computeAdaptiveSetup({ useClosedCandle: true })` menghitung ATR14,
+bias, dan Entry dari candle terakhir yang sudah tutup (`bars.slice(0, -1)`, bila bar ≥ 23), jadi garis Entry/SL/TP1/TP2
+diam selama candle live masih bergerak lewat WebSocket Binance atau polling Yahoo, dan baru pindah saat candle benar-benar
+tutup. Candle terakhir yang sudah lewat masa intervalnya + toleransi jam 2 menit (mis. akhir pekan untuk 1D) dianggap
+tutup. `AdaptiveSetup.anchorTime` menyimpan waktu candle acuan. Bar Replay memakai `useClosedCandle: false` (bar replay
+terakhir). Candle stream yang sudah tutup kini disimpan (`nextStreamState`, maks 500) dan digabung lewat
+`applyLiveBars`, sehingga candle yang baru tutup memakai nilai finalnya, bukan snapshot REST yang belum final.
+
+**Kunci Rencana.** Tombol **Kunci** di baris kontrol Auto Setup menyimpan snapshot level ke `useChartStore.lockedSetups`
+(kunci `${assetKey}:${interval}`, tersimpan di localStorage, maks 50 terbaru). Saat terkunci tombol menjadi
+**Terkunci · Buka** (aksen), garis chart, Position Sizer, kartu Keputusan, dan jurnal memakai level terkunci
+(`activeSetup = lockedSetup ?? adaptive`), dan badge status live dari `evaluateSetupProgress` tampil: **AKTIF ±x,x%**,
+**KENA TP1**, **KENA TP2**, atau **KENA SL**. Bila SL dan TP tersentuh di candle yang sama, SL dihitung lebih dulu
+(konservatif); TP1 yang sudah tersentuh tidak turun kembali ke AKTIF. Status memindai high/low candle yang dimulai setelah
+waktu kunci, ditambah harga terakhir. Mengganti gaya (Scalp/Swing/…) atau arah (LONG/SHORT/Auto) membuka kunci otomatis.
+Kunci tidak tersedia selama Bar Replay (rencana tersimpan tetap utuh).
+
 ### Position Sizing & Lot (`src/lib/quant/positionSizing.ts`, `PositionSizerCard.tsx`)
 
 Qty = (modal × risiko%) ÷ rugi per unit bila kena SL (termasuk fee beli & jual), dibatasi saldo (`cappedByCapital`).
@@ -439,4 +456,7 @@ CSV, konversi trade replay). Juga `higherTimeframeFor`, override arah LONG/SHORT
 kalkulator bandar (parser, Top 1/3/5, rata-rata bandar). Fase 11 menambah test Combo 4-Way
 (empat pilar, label skor, override foreign net buy, integrasi `runQuant`), sympathy (leader/laggard, tanpa leader, grup ⊂
 universe, ukuran 80–100 tanpa duplikat), dan EOD screener (validitas JSON publik, parser toleran, stempel tanggal, merge
-live/EOD/ekstra, filter, `runEodScan` dengan fetch tiruan).
+live/EOD/ekstra, filter, `runEodScan` dengan fetch tiruan). Perbaikan Auto Setup menambah test
+`useClosedCandle` (level identik meski close candle live berubah), `evaluateSetupProgress` LONG & SHORT (termasuk SL menang
+di candle yang sama), `lockSetup`/`unlockSetup` per `${assetKey}:${interval}` (maks 50, persist), dan penggabungan candle
+stream yang sudah tutup.

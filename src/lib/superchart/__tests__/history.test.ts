@@ -6,7 +6,8 @@ import { TTLCache } from "@/lib/market/ttlCache";
 import { json, mockFetch } from "@/lib/market/__tests__/fixtures";
 import { binanceKlineStreamUrl, parseKlineMessage } from "@/lib/market/binanceStream";
 import { INTERVAL_DEFAULT_RANGE, applyIntervalChange } from "../rangeInterval";
-import { applyLiveBar, mergeOlderBars, olderEndTime } from "../history";
+import { applyLiveBar, applyLiveBars, mergeOlderBars, olderEndTime } from "../history";
+import { MAX_STREAM_CLOSED, nextStreamState } from "@/hooks/useBinanceStream";
 
 const b = (time: number, close = 100): OhlcBar => ({ time, open: close, high: close + 1, low: close - 1, close, volume: 1 });
 const NOW = Date.UTC(2026, 11, 22, 12, 0, 0);
@@ -113,5 +114,36 @@ describe("Binance kline stream", () => {
     expect(parseKlineMessage("not json")).toBeNull();
     expect(parseKlineMessage({ e: "trade" })).toBeNull();
     expect(parseKlineMessage({ e: "kline", k: { t: 1, o: "1", h: "0", l: "2", c: "1" } })).toBeNull();
+  });
+});
+
+describe("applyLiveBars + nextStreamState (candle stream yang sudah tutup)", () => {
+  const b = (time: number, close: number): OhlcBar => ({ time, open: close, high: close + 1, low: close - 1, close, volume: 1 });
+  const rest = [b(0, 10), b(60, 11), b(120, 12)];
+
+  it("candle yang baru tutup memakai nilai final stream, candle di antaranya tidak hilang", () => {
+    let st: { bar: OhlcBar | null; closed: OhlcBar[] } = { bar: null, closed: [] };
+    for (const m of [b(120, 15), b(120, 9), b(180, 13), b(240, 14)]) st = nextStreamState(st, m);
+    expect(st.closed.map((x) => [x.time, x.close])).toEqual([
+      [120, 9],
+      [180, 13],
+    ]);
+    const merged = applyLiveBars(rest, st.closed, st.bar);
+    expect(merged.map((x) => [x.time, x.close])).toEqual([
+      [0, 10],
+      [60, 11],
+      [120, 9],
+      [180, 13],
+      [240, 14],
+    ]);
+  });
+
+  it("pesan lama diabaikan; batas memori MAX_STREAM_CLOSED", () => {
+    const st = nextStreamState({ bar: b(180, 13), closed: [] }, b(120, 99));
+    expect(st.bar!.time).toBe(180);
+    let s2: { bar: OhlcBar | null; closed: OhlcBar[] } = { bar: null, closed: [] };
+    for (let i = 0; i < MAX_STREAM_CLOSED + 10; i++) s2 = nextStreamState(s2, b(i * 60, i));
+    expect(s2.closed).toHaveLength(MAX_STREAM_CLOSED);
+    expect(applyLiveBars(rest, [], null)).toBe(rest);
   });
 });

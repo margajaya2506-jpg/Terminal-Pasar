@@ -1,6 +1,7 @@
 "use client";
 
-import { Eye, EyeOff, X } from "lucide-react";
+import { Eye, EyeOff, Lock, Unlock, X } from "lucide-react";
+import type { SetupProgress } from "@/lib/quant/adaptiveSetup";
 import { Badge } from "@/components/ui/Badge";
 import type { OhlcBar } from "@/data/types";
 import { cn } from "@/lib/cn";
@@ -45,10 +46,12 @@ interface ChartLegendProps {
   decision?: { status: "LAYAK" | "TUNGGU" | "HINDARI"; title: string; moneyFlow: { status: "AKUMULASI" | "NETRAL" | "DISTRIBUSI"; score: number } | null };
   /** Saham IDX: tandai bahwa Auto mengikuti aturan LONG-only BEI. */
   longOnlyHint?: boolean;
+  /** Tombol Kunci Rencana + status live terhadap rencana terkunci. */
+  setupLock?: { locked: boolean; disabled?: boolean; title: string; onToggle: () => void; progress?: SetupProgress | null };
 }
 
 /** Legend mengambang kiri atas: SYMBOL · INTERVAL, status, OHLCV & %Chg (ikut crosshair), chip aktif. */
-export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay, setupMode, setupBias, mtf, decision, longOnlyHint }: ChartLegendProps) {
+export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay, setupMode, setupBias, mtf, decision, longOnlyHint, setupLock }: ChartLegendProps) {
   const fmt = (v: number) => formatPrice({ decimals }, v);
   const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
   return (
@@ -108,6 +111,25 @@ export function ChartLegend({ symbol, interval, decimals, status, loading, bar, 
               titleOf={longOnlyHint ? (v) => (v === "AUTO" ? LONG_ONLY_TITLE : v === "SHORT" ? "Saham BEI tidak bisa short di pasar reguler; level SHORT hanya untuk analisis (gate: HINDARI)." : undefined) : undefined}
             />
           )}
+          {setupLock && (
+            <button
+              type="button"
+              onClick={setupLock.onToggle}
+              disabled={setupLock.disabled}
+              title={setupLock.title}
+              aria-pressed={setupLock.locked}
+              data-testid="setup-lock"
+              data-locked={setupLock.locked ? "true" : "false"}
+              className={cn(
+                "flex items-center gap-1 rounded-sm border px-1.5 py-px text-[10px] backdrop-blur-sm disabled:cursor-not-allowed disabled:opacity-50",
+                setupLock.locked ? "border-accent bg-accent-soft font-semibold text-accent" : "border-line bg-panel/90 text-muted hover:text-fg",
+              )}
+            >
+              {setupLock.locked ? <Lock className="size-3" aria-hidden /> : <Unlock className="size-3" aria-hidden />}
+              {setupLock.locked ? "Terkunci · Buka" : "Kunci"}
+            </button>
+          )}
+          {setupLock?.locked && setupLock.progress && <ProgressBadge progress={setupLock.progress} />}
           {longOnlyHint && (
             <span title={LONG_ONLY_TITLE} data-testid="long-only-hint" className="cursor-help rounded-sm border border-line bg-panel/90 px-1 py-px text-[10px] text-muted">
               BEI · LONG-only
@@ -195,5 +217,25 @@ function Segmented({
         );
       })}
     </div>
+  );
+}
+
+const PROGRESS_TITLE: Record<SetupProgress["status"], string> = {
+  ACTIVE: "Posisi rencana masih berjalan di antara Stop Loss dan Target 1",
+  HIT_TP1: "Harga sudah menyentuh Target 1 rencana terkunci",
+  HIT_TP2: "Harga sudah menyentuh Target 2 rencana terkunci",
+  HIT_SL: "Harga sudah menyentuh Stop Loss rencana terkunci (bila SL dan TP tersentuh di candle yang sama, SL dihitung lebih dulu)",
+};
+
+/** Badge status live rencana terkunci: AKTIF ±x,x% · KENA TP1 · KENA TP2 · KENA SL. */
+function ProgressBadge({ progress }: { progress: SetupProgress }) {
+  const { status, unrealizedPct } = progress;
+  const pct = `${unrealizedPct > 0 ? "+" : unrealizedPct < 0 ? "−" : ""}${Math.abs(unrealizedPct).toFixed(1).replace(".", ",")}%`;
+  const text = status === "ACTIVE" ? `AKTIF ${pct}` : status === "HIT_TP1" ? "KENA TP1" : status === "HIT_TP2" ? "KENA TP2" : "KENA SL";
+  const tone = status === "HIT_SL" || (status === "ACTIVE" && unrealizedPct < 0) ? "down" : status === "ACTIVE" && unrealizedPct === 0 ? "neutral" : "up";
+  return (
+    <span title={PROGRESS_TITLE[status]} data-testid="setup-progress" data-status={status} className={cn("cursor-help", status === "HIT_TP2" && "font-bold")}>
+      <Badge tone={tone}>{text}</Badge>
+    </span>
   );
 }

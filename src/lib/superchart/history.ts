@@ -39,6 +39,16 @@ export function applyLiveBar(bars: readonly OhlcBar[], live: OhlcBar | null): Oh
   return [...bars, live];
 }
 
+/**
+ * Gabungkan candle stream yang sudah tutup (urut waktu) lalu candle live ke bar REST. Tanpa ini candle yang baru tutup
+ * kembali ke snapshot REST lama (belum final) begitu candle berikutnya dimulai, dan candle di antaranya hilang.
+ */
+export function applyLiveBars(bars: readonly OhlcBar[], closed: readonly OhlcBar[], live: OhlcBar | null): OhlcBar[] {
+  let out = bars as OhlcBar[];
+  for (const b of closed) out = applyLiveBar(out, b);
+  return applyLiveBar(out, live);
+}
+
 /** Waktu (Unix detik) untuk `endTime` batch berikutnya: tepat sebelum bar paling awal. */
 export function olderEndTime(bars: readonly OhlcBar[]): number | null {
   return bars.length > 0 ? bars[0].time - 1 : null;

@@ -11,12 +11,15 @@ import { ohlcUrl, useOhlc, useOhlcMulti } from "@/hooks/useOhlc";
 import { useQuant } from "@/hooks/useQuant";
 import { INTERVAL_SECONDS, nextHistoryRange } from "@/lib/market/intervals";
 import { defaultReplayStart } from "@/lib/replay/engine";
-import { MAX_HISTORY_LOADS, applyLiveBar, mergeOlderBars, olderEndTime } from "@/lib/superchart/history";
+import { MAX_HISTORY_LOADS, applyLiveBars, mergeOlderBars, olderEndTime } from "@/lib/superchart/history";
 import {
   SETUP_BIAS_LABEL,
   SETUP_MODE_LABEL,
   computeAdaptiveSetup,
   evaluateMtfAlignment,
+  evaluateSetupProgress,
+  sameSetup,
+  type AdaptiveSetup,
   higherTimeframeFor,
   localBias,
   setupSummary,
@@ -27,7 +30,7 @@ import { computeCone, type ConePoint } from "@/lib/quant/cone";
 import { formatPct } from "@/lib/format";
 import { INDICATOR_MAP } from "@/lib/ta/catalog";
 import { INTERVAL_DEFAULT_RANGE, applyIntervalChange, applyRangePreset, isIntraday } from "@/lib/superchart/rangeInterval";
-import { compareColor, useChartStore } from "@/store/useChartStore";
+import { compareColor, setupLockKey, useChartStore } from "@/store/useChartStore";
 import type { BacktestResult } from "@/lib/backtest/types";
 import { BacktestPanel } from "./BacktestPanel";
 import { ChartCanvas, type CompareSeriesInput, type TradeMarker } from "./ChartCanvas";
@@ -101,7 +104,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
   const stream = useBinanceStream(providerSymbol, interval, market === "CRYPTO" && isLive && isBinance && !replayActive);
 
   const baseBars = useMemo(() => mergeOlderBars(mainData?.bars ?? [], hist?.bars ?? []), [mainData, hist?.bars]);
-  const bars = useMemo(() => (replayActive ? baseBars : applyLiveBar(baseBars, stream.bar)), [baseBars, stream.bar, replayActive]);
+  const bars = useMemo(() => (replayActive ? baseBars : applyLiveBars(baseBars, stream.closed, stream.bar)), [baseBars, stream.closed, stream.bar, replayActive]);
   const replayIndex = replayActive ? Math.min(replay.index, bars.length - 1) : -1;
   const displayBars = useMemo(() => (replayActive ? bars.slice(0, replayIndex + 1) : bars), [bars, replayActive, replayIndex]);
 
@@ -184,14 +187,49 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
   );
 
   // Auto Setup adaptif: Entry/SL/TP1/TP2 dari ATR14 bar yang sedang tampil (ikut timeframe & replay, tanpa look-ahead).
-  const adaptive = useMemo(
+  // Pasar live: dihitung dari candle terakhir yang sudah tutup, jadi level diam selama candle live masih bergerak.
+  const adaptiveRaw = useMemo(
     () =>
       toggles.autoSetup
-        ? computeAdaptiveSetup({ bars: displayBars, interval, market, decimals, modeOverride: chart.setupMode, biasOverride: chart.setupBiasOverride })
+        ? computeAdaptiveSetup({
+            bars: displayBars,
+            interval,
+            market,
+            decimals,
+            modeOverride: chart.setupMode,
+            biasOverride: chart.setupBiasOverride,
+            useClosedCandle: !replayActive,
+            nowSec: replayActive ? undefined : Math.floor(Date.now() / 1000),
+          })
         : null,
-    [toggles.autoSetup, displayBars, interval, market, decimals, chart.setupMode, chart.setupBiasOverride],
+    [toggles.autoSetup, displayBars, interval, market, decimals, chart.setupMode, chart.setupBiasOverride, replayActive],
   );
-  const autoSetup = adaptive;
+  // Identitas objek dipertahankan selama levelnya sama, agar tick live tidak memicu gambar ulang garis/sidebar.
+  const stableSetupRef = useRef<AdaptiveSetup | null>(null);
+  const adaptive = sameSetup(stableSetupRef.current, adaptiveRaw) ? stableSetupRef.current : adaptiveRaw;
+  useEffect(() => {
+    stableSetupRef.current = adaptive;
+  }, [adaptive]);
+
+  // Rencana terkunci per simbol & timeframe (tidak dipakai saat Bar Replay).
+  const lockKey = setupLockKey(key, interval);
+  const lockedSetup = toggles.autoSetup && !replayActive ? (chart.lockedSetups[lockKey] ?? null) : null;
+  const activeSetup = toggles.autoSetup ? (lockedSetup ?? adaptive) : null;
+  const lastBar = displayBars[displayBars.length - 1];
+  // Status rencana: candle yang dimulai setelah waktu kunci dipindai high/low-nya; candle saat kunci dibuat hanya lewat
+  // harga terakhir (pergerakan sebelum tombol Kunci ditekan tidak dihitung).
+  const setupProgress = useMemo(
+    () =>
+      lockedSetup && lastBar
+        ? evaluateSetupProgress(
+            lockedSetup,
+            lastBar.close,
+            displayBars.filter((b) => b.time > lockedSetup.anchorTime && b.time * 1000 >= lockedSetup.lockedAt),
+          )
+        : null,
+    [lockedSetup, lastBar, displayBars],
+  );
+  const autoSetup = activeSetup;
 
   // Multi-Timeframe: bias timeframe besar (HTF) hanya diambil saat Auto Setup aktif; memakai cache client useOhlc.
   const htf = higherTimeframeFor(interval);
@@ -209,7 +247,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
     }
     return localBias(hb);
   }, [htf, toggles.autoSetup, htfOhlc.data, key, replayActive, displayBars, interval]);
-  const alignment = adaptive ? evaluateMtfAlignment(adaptive.bias, htfBias) : null;
+  const alignment = activeSetup ? evaluateMtfAlignment(activeSetup.bias, htfBias) : null;
 
   // Gate keputusan (LAYAK/TUNGGU/HINDARI): level dari Auto Setup aktif, aliran uang & ARA/ARB dari Quant harian live.
   const [bandarOpen, setBandarOpen] = useState(false);
@@ -217,23 +255,23 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
   const liveQuant = q?.status === "live" ? q : null;
   const decision = useMemo(
     () =>
-      adaptive
+      activeSetup
         ? evaluateDecision({
             market,
-            setup: adaptive,
+            setup: activeSetup,
             mtfAlignment: alignment,
             moneyFlow: liveQuant?.moneyFlow ?? null,
             araArb: liveQuant?.araArb ?? null,
             marketRegime: market === "IDX" ? (regime.result?.regime ?? null) : null,
           })
         : null,
-    [adaptive, market, alignment, liveQuant, regime.result],
+    [activeSetup, market, alignment, liveQuant, regime.result],
   );
 
   const setLiveSetup = chart.setLiveSetup;
   useEffect(() => {
-    setLiveSetup(adaptive ? { ...adaptive, key, interval, htf: htf ? { interval: htf, bias: htfBias, alignment } : null } : null);
-  }, [adaptive, key, interval, htf, htfBias, alignment, setLiveSetup]);
+    setLiveSetup(activeSetup ? { ...activeSetup, key, interval, htf: htf ? { interval: htf, bias: htfBias, alignment } : null } : null);
+  }, [activeSetup, key, interval, htf, htfBias, alignment, setLiveSetup]);
   useEffect(() => () => setLiveSetup(null), [setLiveSetup]);
 
   // Cone: dihitung dari bar aktif (mengikuti interval chart); cadangan cone harian dari endpoint quant.
@@ -270,7 +308,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           {
             id: "setup",
             label: "⚡ Auto Setup",
-            note: adaptive ? setupSummary(adaptive) : main.loading ? "memuat…" : "butuh ≥ 22 bar",
+            note: activeSetup ? `${lockedSetup ? "🔒 " : ""}${setupSummary(activeSetup)}` : main.loading ? "memuat…" : "butuh ≥ 22 bar",
             onRemove: () => chart.setFeature("autoSetup", false),
           },
         ]
@@ -386,7 +424,11 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                     ? {
                         value: chart.setupMode,
                         options: (Object.keys(SETUP_MODE_LABEL) as SetupModeOverride[]).map((m) => ({ value: m, label: SETUP_MODE_LABEL[m] })),
-                        onChange: (v) => chart.setSetupMode(v as SetupModeOverride),
+                        onChange: (v) => {
+                          // Mengganti gaya secara sengaja membuka kunci rencana agar level baru bisa dihitung.
+                          if (lockedSetup && v !== chart.setupMode) chart.unlockSetup(lockKey);
+                          chart.setSetupMode(v as SetupModeOverride);
+                        },
                       }
                     : undefined
                 }
@@ -395,7 +437,10 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                     ? {
                         value: chart.setupBiasOverride,
                         options: (Object.keys(SETUP_BIAS_LABEL) as SetupBiasOverride[]).map((b) => ({ value: b, label: SETUP_BIAS_LABEL[b] })),
-                        onChange: (v) => chart.setSetupBiasOverride(v as SetupBiasOverride),
+                        onChange: (v) => {
+                          if (lockedSetup && v !== chart.setupBiasOverride) chart.unlockSetup(lockKey);
+                          chart.setSetupBiasOverride(v as SetupBiasOverride);
+                        },
                       }
                     : undefined
                 }
@@ -408,9 +453,29 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                       }
                     : undefined
                 }
+                setupLock={
+                  toggles.autoSetup
+                    ? {
+                        locked: lockedSetup !== null,
+                        disabled: replayActive || (!lockedSetup && !adaptive),
+                        title: replayActive
+                          ? "Kunci rencana tidak tersedia saat Bar Replay"
+                          : lockedSetup
+                            ? `Level dikunci dari candle acuan ${anchorLabel(lockedSetup.anchorTime, interval)}, jadi tidak ikut bergeser mengikuti harga live. Klik untuk membuka kunci. Mengganti gaya atau arah juga membuka kunci.`
+                            : adaptive
+                              ? `Kunci Entry/SL/TP1/TP2 dari candle acuan ${anchorLabel(adaptive.anchorTime, interval)} agar tidak ikut bergeser mengikuti harga live.`
+                              : "Auto Setup belum punya level untuk dikunci",
+                        onToggle: () => {
+                          if (lockedSetup) chart.unlockSetup(lockKey);
+                          else if (adaptive) chart.lockSetup(lockKey, adaptive);
+                        },
+                        progress: setupProgress,
+                      }
+                    : undefined
+                }
                 longOnlyHint={toggles.autoSetup && market === "IDX"}
                 mtf={
-                  toggles.autoSetup && htf && adaptive
+                  toggles.autoSetup && htf && activeSetup
                     ? alignment && htfBias
                       ? { tone: alignment === "ALIGNED" ? "up" : "warn", text: `${alignment === "ALIGNED" ? "ALIGNED" : "COUNTER-TREND"} · HTF ${htf} ${htfBias}`, title: alignment === "ALIGNED" ? `Searah tren ${htf}` : "Sinyal timeframe ini berlawanan dengan tren besar; klik LONG/SHORT untuk override searah tren" }
                       : { tone: "neutral", text: htfOhlc.loading ? `HTF ${htf} …` : `HTF ${htf} —`, title: htfOhlc.loading ? `Memuat tren ${htf}` : `Data ${htf} belum cukup untuk menentukan tren` }
@@ -474,4 +539,12 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
       <IndicatorsModal open={indicatorsOpen} onClose={() => setIndicatorsOpen(false)} />
     </div>
   );
+}
+
+/** Label candle acuan untuk tooltip kunci (tanggal saja untuk 1D/1W). */
+function anchorLabel(timeSec: number, interval: ChartInterval): string {
+  const d = new Date(timeSec * 1000);
+  return isIntraday(interval)
+    ? d.toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 }

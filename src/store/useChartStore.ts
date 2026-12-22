@@ -12,6 +12,29 @@ export interface LiveSetup extends AdaptiveSetup {
   interval: ChartInterval;
   /** Status Multi-Timeframe (null bila HTF tidak ada / belum dimuat). */
   htf?: { interval: ChartInterval; bias: SetupBias | null; alignment: MtfAlignment | null } | null;
+  /** Ada bila level berasal dari rencana yang dikunci. */
+  lockedAt?: number;
+}
+
+/** Rencana Auto Setup yang dikunci: snapshot level lengkap + waktu kunci (ms). */
+export interface LockedSetup extends AdaptiveSetup {
+  lockedAt: number;
+}
+
+/** Batas jumlah rencana terkunci yang disimpan (yang terlama dibuang). */
+export const MAX_LOCKED_SETUPS = 50;
+
+/** Kunci penyimpanan rencana: `${assetKey}:${interval}`, mis. `IDX:BBCA:1D`. */
+export const setupLockKey = (assetKey: string, interval: ChartInterval) => `${assetKey}:${interval}`;
+
+/** Tambah/timpa satu kunci lalu pangkas ke `max` entri terbaru (berdasarkan `lockedAt`). */
+export function withLockedSetup(map: Record<string, LockedSetup>, lockKey: string, locked: LockedSetup, max = MAX_LOCKED_SETUPS): Record<string, LockedSetup> {
+  const next = { ...map, [lockKey]: locked };
+  const keys = Object.keys(next);
+  if (keys.length <= max) return next;
+  const keep = new Set(keys.sort((a, b) => next[b].lockedAt - next[a].lockedAt).slice(0, max));
+  if (!keep.has(lockKey)) keep.add(lockKey);
+  return Object.fromEntries(Object.entries(next).filter(([k]) => keep.has(k)));
 }
 
 export const MAX_COMPARE = 3;
@@ -41,6 +64,10 @@ interface ChartState {
   liveSetup: LiveSetup | null;
   setSetupMode: (mode: SetupModeOverride) => void;
   setLiveSetup: (setup: LiveSetup | null) => void;
+  /** Rencana terkunci per `${assetKey}:${interval}` (disimpan, maks 50). */
+  lockedSetups: Record<string, LockedSetup>;
+  lockSetup: (lockKey: string, setup: AdaptiveSetup, now?: number) => void;
+  unlockSetup: (lockKey: string) => void;
 
   toggleIndicator: (id: string) => void;
   removeIndicator: (id: string) => void;
@@ -84,6 +111,19 @@ export const useChartStore = create<ChartState>()(
       liveSetup: null,
       setSetupMode: (setupMode) => set({ setupMode }),
       setLiveSetup: (liveSetup) => set({ liveSetup }),
+      lockedSetups: {},
+      lockSetup: (lockKey, setup, now = Date.now()) => {
+        // Simpan hanya field AdaptiveSetup (tanpa key/interval/htf milik LiveSetup).
+        const { key: _k, interval: _i, htf: _h, lockedAt: _l, ...levels } = setup as AdaptiveSetup & Partial<LiveSetup> & { lockedAt?: number };
+        set((s) => ({ lockedSetups: withLockedSetup(s.lockedSetups, lockKey, { ...levels, lockedAt: now }) }));
+      },
+      unlockSetup: (lockKey) =>
+        set((s) => {
+          if (!(lockKey in s.lockedSetups)) return s;
+          const next = { ...s.lockedSetups };
+          delete next[lockKey];
+          return { lockedSetups: next };
+        }),
 
       toggleIndicator: (id) =>
         set((s) =>
@@ -135,6 +175,7 @@ export const useChartStore = create<ChartState>()(
         autoSetupEnabled: s.autoSetupEnabled,
         setupMode: s.setupMode,
         setupBiasOverride: s.setupBiasOverride,
+        lockedSetups: s.lockedSetups,
       }),
     },
   ),

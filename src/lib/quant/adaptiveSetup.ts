@@ -9,6 +9,7 @@
 import type { ChartInterval, MarketCode, OhlcBar } from "@/data/types";
 import { atr, ema } from "@/lib/ta/indicators";
 import { idxTickSize, roundToTick } from "./ticks";
+import { INTERVAL_SECONDS } from "@/lib/market/intervals";
 
 export type SetupMode = "SCALP" | "INTRADAY" | "SWING";
 export type SetupModeOverride = "AUTO" | SetupMode;
@@ -70,6 +71,17 @@ export interface AdaptiveSetupInput {
   modeOverride?: SetupModeOverride;
   /** `LONG`/`SHORT` memaksa arah level (mis. buy on dip / sell on rally); `AUTO` = bias lokal EMA9/EMA21. */
   biasOverride?: SetupBiasOverride;
+  /**
+   * `true` = level dihitung dari candle terakhir yang sudah tutup (`bars.slice(0, -1)`), sehingga Entry/SL/TP tidak ikut
+   * bergeser selama candle live masih bergerak. Supercharts memakai `true` saat pasar live dan `false` saat Bar Replay.
+   * Default fungsi `false` (perilaku lama: bar terakhir apa adanya).
+   */
+  useClosedCandle?: boolean;
+  /**
+   * Opsional, detik epoch. Bila diisi dan candle terakhir sudah lewat masa intervalnya + toleransi jam
+   * (mis. akhir pekan untuk 1D, atau setelah bursa tutup), candle terakhir dianggap sudah tutup sehingga tetap dipakai.
+   */
+  nowSec?: number;
 }
 
 export interface AdaptiveSetup {
@@ -91,6 +103,8 @@ export interface AdaptiveSetup {
   slPct: number;
   tp1Pct: number;
   tp2Pct: number;
+  /** Timestamp (detik) candle acuan yang menjadi dasar Entry/ATR/bias. */
+  anchorTime: number;
 }
 
 /** Ukuran tick satu langkah ke atas/bawah dari harga valid `p`. */
@@ -115,7 +129,8 @@ export function localBias(bars: readonly OhlcBar[]): SetupBias | null {
 
 /** `null` bila bar kurang dari `MIN_SETUP_BARS` atau ATR tidak valid. */
 export function computeAdaptiveSetup(input: AdaptiveSetupInput): AdaptiveSetup | null {
-  const { bars, interval, market, decimals } = input;
+  const { interval, market, decimals } = input;
+  const bars = setupBars(input);
   if (bars.length < MIN_SETUP_BARS) return null;
   const a = atr(bars, 14).at(-1);
   const autoBias = localBias(bars);
@@ -157,7 +172,72 @@ export function computeAdaptiveSetup(input: AdaptiveSetupInput): AdaptiveSetup |
     slPct: pct(stopLoss),
     tp1Pct: pct(target1),
     tp2Pct: pct(target2),
+    anchorTime: bars[bars.length - 1].time,
   };
+}
+
+/** `true` bila dua setup punya level & atribut yang sama (dipakai untuk menjaga identitas objek antar tick). */
+export function sameSetup(a: AdaptiveSetup | null, b: AdaptiveSetup | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(b) as (keyof AdaptiveSetup)[];
+  return keys.length === Object.keys(a).length && keys.every((k) => a[k] === b[k]);
+}
+
+/** Toleransi jam perangkat (detik) sebelum candle terakhir dianggap sudah tutup lewat `nowSec`. */
+export const CLOSED_CANDLE_GRACE_SEC = 120;
+
+/** Bar yang menjadi dasar perhitungan: tanpa candle live terakhir bila `useClosedCandle` (dan bar cukup). */
+export function setupBars(input: Pick<AdaptiveSetupInput, "bars" | "interval" | "useClosedCandle" | "nowSec">): readonly OhlcBar[] {
+  const { bars } = input;
+  if (!input.useClosedCandle || bars.length < MIN_SETUP_BARS + 1) return bars;
+  const last = bars[bars.length - 1];
+  const sec = INTERVAL_SECONDS[input.interval];
+  if (input.nowSec != null && sec > 0 && last.time + sec + CLOSED_CANDLE_GRACE_SEC <= input.nowSec) return bars;
+  return bars.slice(0, -1);
+}
+
+export type SetupProgressStatus = "ACTIVE" | "HIT_TP1" | "HIT_TP2" | "HIT_SL";
+
+export interface SetupProgress {
+  status: SetupProgressStatus;
+  /** Profit/rugi bertanda terhadap Entry (%; LONG naik = positif, SHORT turun = positif). */
+  unrealizedPct: number;
+  /** Timestamp bar tempat status final (TP1/TP2/SL) pertama tersentuh; `null` bila dari harga saat ini / masih aktif. */
+  hitTime: number | null;
+}
+
+type ProgressLevels = Pick<AdaptiveSetup, "bias" | "entry" | "stopLoss" | "target1" | "target2">;
+type ProgressBar = Pick<OhlcBar, "time" | "high" | "low">;
+
+/**
+ * Posisi harga terhadap rencana yang dikunci. `barsSinceLock` = bar setelah candle acuan (urut waktu), dipindai high/low-nya.
+ * Aturan: dalam satu bar, bila SL dan TP sama-sama tersentuh, SL menang (konservatif). TP2 final; TP1 tetap tercatat
+ * (tidak turun kembali ke ACTIVE) dan bisa naik menjadi TP2 pada bar berikutnya. Harga saat ini dicek terakhir.
+ */
+export function evaluateSetupProgress(setup: ProgressLevels, currentPrice: number, barsSinceLock: readonly ProgressBar[] = []): SetupProgress {
+  const long = setup.bias === "LONG";
+  const dir = long ? 1 : -1;
+  const unrealizedPct = setup.entry > 0 ? Math.round(((currentPrice - setup.entry) / setup.entry) * dir * 10_000) / 100 : 0;
+  const hitSl = (hi: number, lo: number) => (long ? lo <= setup.stopLoss : hi >= setup.stopLoss);
+  const hitTp = (hi: number, lo: number, t: number) => (long ? hi >= t : lo <= t);
+  let tp1: number | null = null;
+  const check = (hi: number, lo: number, time: number | null): SetupProgress | null => {
+    if (tp1 === null && hitSl(hi, lo)) return { status: "HIT_SL", unrealizedPct, hitTime: time };
+    if (hitTp(hi, lo, setup.target2)) return { status: "HIT_TP2", unrealizedPct, hitTime: time };
+    if (tp1 === null && hitTp(hi, lo, setup.target1)) tp1 = time ?? -1;
+    return null;
+  };
+  for (const b of barsSinceLock) {
+    const r = check(b.high, b.low, b.time);
+    if (r) return r;
+  }
+  if (Number.isFinite(currentPrice)) {
+    const r = check(currentPrice, currentPrice, null);
+    if (r) return r;
+  }
+  if (tp1 !== null) return { status: "HIT_TP1", unrealizedPct, hitTime: tp1 === -1 ? null : tp1 };
+  return { status: "ACTIVE", unrealizedPct, hitTime: null };
 }
 
 /** Teks ringkas legend, mis. `SCALP · LONG · SL −0.4% · TP1 +0.7% · TP2 +1.2%`. */

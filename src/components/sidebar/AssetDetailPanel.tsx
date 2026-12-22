@@ -53,7 +53,7 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
   const profile = q?.profile ?? getQuantProfile(activeKey, asset?.last);
   // Auto Setup adaptif dari Supercharts (timeframe aktif) bila sedang tampil untuk simbol ini; selain itu Quant harian.
   const liveSetup = useChartStore((s) => (s.liveSetup && s.liveSetup.key === activeKey ? s.liveSetup : null));
-  const liveLabel = liveSetup ? `Auto Setup ${liveSetup.interval} · ${liveSetup.mode}` : null;
+  const liveLabel = liveSetup ? `Auto Setup ${liveSetup.interval} · ${liveSetup.mode}${liveSetup.lockedAt ? " · Terkunci" : ""}` : null;
   const [bandarOpen, setBandarOpen] = useState(false);
   const regime = useMarketRegime(asset?.market === "IDX");
 
