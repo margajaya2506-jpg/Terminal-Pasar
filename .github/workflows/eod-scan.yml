@@ -3,8 +3,10 @@ name: EOD Screener Scan
 # Scan EOD saham IDX setelah bursa BEI tutup, lalu commit public/data/eod-screener.json bila berubah.
 on:
   schedule:
-    # 10:15 UTC = 17:15 WIB, Senin–Jumat.
-    - cron: "15 10 * * 1-5"
+    # 12:30 UTC = 19:30 WIB, Senin–Jumat (memberi waktu Yahoo .JK selesai update candle harian).
+    - cron: "30 12 * * 1-5"
+    # 00:30 UTC = 07:30 WIB, Senin–Jumat (jaring pengaman 45 menit sebelum Laporan Pagi 08:15 WIB).
+    - cron: "30 0 * * 1-5"
   workflow_dispatch:
 
 permissions:
