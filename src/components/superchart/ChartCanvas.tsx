@@ -80,6 +80,8 @@ interface ChartCanvasProps {
   /** Bertambah setiap tombol Reset ditekan. */
   resetToken: number;
   autoSetup: AutoSetupLevels | null;
+  /** `true` saat kotak SetupOverlay tampil: garis horizontal penuh disembunyikan, label harga di sumbu tetap. */
+  setupBoxes?: boolean;
   /** Titik proyeksi Probability Cone (20 bar setelah bar terakhir), null = mati. */
   cone: ConePoint[] | null;
   /** Marker BUY/SELL hasil backtest (null = tidak tampil). */
@@ -388,15 +390,16 @@ export function ChartCanvas(props: ChartCanvasProps) {
     setupLinesRef.current = [];
     if (!props.autoSetup) return;
     const lv = props.autoSetup;
+    const lineVisible = !props.setupBoxes;
     setupLinesRef.current = [
-      price.createPriceLine({ price: lv.entry, color: palette.accent, lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: "Entry" }),
-      price.createPriceLine({ price: lv.stopLoss, color: palette.down, lineWidth: 2, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Stop loss" }),
-      price.createPriceLine({ price: lv.target1, color: palette.up, lineWidth: 2, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Target 1" }),
+      price.createPriceLine({ price: lv.entry, color: palette.accent, lineWidth: 2, lineStyle: LineStyle.Solid, lineVisible, axisLabelVisible: true, title: "Entry" }),
+      price.createPriceLine({ price: lv.stopLoss, color: palette.down, lineWidth: 2, lineStyle: LineStyle.Dashed, lineVisible, axisLabelVisible: true, title: "Stop loss" }),
+      price.createPriceLine({ price: lv.target1, color: palette.up, lineWidth: 2, lineStyle: LineStyle.Dashed, lineVisible, axisLabelVisible: true, title: "Target 1" }),
       ...(lv.target2 != null
-        ? [price.createPriceLine({ price: lv.target2, color: palette.up, lineWidth: 2, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: "Target 2" })]
+        ? [price.createPriceLine({ price: lv.target2, color: palette.up, lineWidth: 2, lineStyle: LineStyle.Dotted, lineVisible, axisLabelVisible: true, title: "Target 2" })]
         : []),
     ];
-  }, [props.autoSetup, palette, engine]);
+  }, [props.autoSetup, props.setupBoxes, palette, engine]);
 
   // 10) Probability Cone: 5 LineSeries di pane 0, mulai dari close bar terakhir.
   const lastBar = bars.length > 0 ? bars[bars.length - 1] : null;

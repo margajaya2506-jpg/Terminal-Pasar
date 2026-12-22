@@ -278,6 +278,19 @@ terakhir). Candle stream yang sudah tutup kini disimpan (`nextStreamState`, maks
 waktu kunci, ditambah harga terakhir. Mengganti gaya (Scalp/Swing/…) atau arah (LONG/SHORT/Auto) membuka kunci otomatis.
 Kunci tidak tersedia selama Bar Replay (rencana tersimpan tetap utuh).
 
+**Kotak posisi & geser level (`SetupOverlay.tsx`).** Auto Setup tampil sebagai kotak bergaya Long/Short Position: dari
+candle acuan (`anchorTime`, dijepit ke tepi kiri bila sudah keluar layar) sampai tepi kanan area plot, zona hijau
+Entry→TP1 (16%) dan TP1→TP2 (8%, tepi putus-putus), zona merah Entry→SL, garis Entry aksen, serta label
+`TP2 · harga (±x% · rR)`, `TP1 · …`, `ENTRY · harga · R:R 1:r` (🔒 bila terkunci), dan `SL · harga (−x%)`. Garis harga
+penuh disembunyikan (`lineVisible: false`) tapi label angka di sumbu kanan tetap. Wrapper dan SVG `pointer-events-none`
+sehingga pan/zoom chart tetap bebas; hanya 4 hit-area garis (10 px, `cursor-ns-resize`) yang bisa digeser. Selama drag
+pan/zoom chart dimatikan sementara, harga dari `coordinateToPrice` diproses `updateSetupLevel` (pembulatan tick/fraksi
+BEI, urutan anti-terbalik minimal 1 tick, R:R & persen dihitung ulang), dan kotak + label sumbu bergerak real-time. Saat
+dilepas, level disimpan sebagai rencana terkunci sehingga tidak tertimpa tick live, dan Position Sizer serta kartu
+Keputusan langsung memakai level baru. Sinkron pan/zoom lewat langganan visible range, ResizeObserver, dan rAF hanya
+selama tombol ditekan (tidak ada loop saat diam). Overlay berada di bawah lapisan gambar, dan tidak bisa digeser saat
+Bar Replay.
+
 ### Position Sizing & Lot (`src/lib/quant/positionSizing.ts`, `PositionSizerCard.tsx`)
 
 Qty = (modal × risiko%) ÷ rugi per unit bila kena SL (termasuk fee beli & jual), dibatasi saldo (`cappedByCapital`).
@@ -459,4 +472,5 @@ universe, ukuran 80–100 tanpa duplikat), dan EOD screener (validitas JSON publ
 live/EOD/ekstra, filter, `runEodScan` dengan fetch tiruan). Perbaikan Auto Setup menambah test
 `useClosedCandle` (level identik meski close candle live berubah), `evaluateSetupProgress` LONG & SHORT (termasuk SL menang
 di candle yang sama), `lockSetup`/`unlockSetup` per `${assetKey}:${interval}` (maks 50, persist), dan penggabungan candle
-stream yang sudah tutup.
+stream yang sudah tutup. Kotak posisi menambah test
+`updateSetupLevel` (geser keempat level LONG & SHORT, fraksi BEI, anti-terbalik, R:R & persen ulang).

@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChartInterval, OhlcBar } from "@/data/types";
 import { atr } from "@/lib/ta/indicators";
-import { CLOSED_CANDLE_GRACE_SEC, MIN_SETUP_BARS, SETUP_MULTIPLIERS, computeAdaptiveSetup, evaluateMtfAlignment, evaluateSetupProgress, sameSetup, setupBars, type AdaptiveSetup, higherTimeframeFor, localBias, modeForInterval, setupSummary, tickStep } from "../adaptiveSetup";
+import { CLOSED_CANDLE_GRACE_SEC, MIN_SETUP_BARS, SETUP_MULTIPLIERS, computeAdaptiveSetup, evaluateMtfAlignment, evaluateSetupProgress, sameSetup, setupBars, setupMetrics, updateSetupLevel, type AdaptiveSetup, higherTimeframeFor, localBias, modeForInterval, setupSummary, tickStep } from "../adaptiveSetup";
 import { idxTickSize } from "../ticks";
 
 /** Deret naik dengan range candle `range` (ATR ≈ range). */
@@ -282,5 +282,89 @@ describe("useChartStore lockSetup / unlockSetup", () => {
     expect(keys).not.toContain("IDX:S4:1D");
     expect(keys).toContain("IDX:S5:1D");
     expect(keys).toContain("IDX:S54:1D");
+  });
+});
+
+describe("updateSetupLevel (geser level di chart)", () => {
+  const mk = (bias: "LONG" | "SHORT", entry: number, stopLoss: number, target1: number, target2: number): AdaptiveSetup => ({
+    mode: "SWING",
+    bias,
+    autoBias: bias,
+    biasOverridden: false,
+    entry,
+    stopLoss,
+    target1,
+    target2,
+    atr: 5,
+    ...setupMetrics({ entry, stopLoss, target1, target2 }),
+    anchorTime: 1_790_000_000,
+  });
+  const long = mk("LONG", 100, 95, 110, 120);
+  const short = mk("SHORT", 100, 105, 90, 80);
+
+  it("LONG: geser SL, TP1, TP2, Entry dengan R:R & persen dihitung ulang", () => {
+    const sl = updateSetupLevel(long, "stopLoss", 97.504, "US", 2);
+    expect(sl).toMatchObject({ stopLoss: 97.5, entry: 100, rr1: 4, rr2: 8, slPct: -2.5, tp1Pct: 10, tp2Pct: 20 });
+    const tp1 = updateSetupLevel(long, "target1", 107.5, "US", 2);
+    expect(tp1).toMatchObject({ target1: 107.5, rr1: 1.5, rr2: 4, tp1Pct: 7.5 });
+    const tp2 = updateSetupLevel(long, "target2", 130, "US", 2);
+    expect(tp2).toMatchObject({ target2: 130, rr2: 6, tp2Pct: 30 });
+    const en = updateSetupLevel(long, "entry", 102, "US", 2);
+    expect(en).toMatchObject({ entry: 102, stopLoss: 95, rr1: 1.14, rr2: 2.57, slPct: -6.86, tp1Pct: 7.84, tp2Pct: 17.65 });
+    // field lain tidak berubah
+    expect(en).toMatchObject({ mode: "SWING", bias: "LONG", atr: 5, anchorTime: 1_790_000_000 });
+    expect(long.entry).toBe(100);
+  });
+
+  it("SHORT: geser SL, TP1, TP2, Entry", () => {
+    expect(updateSetupLevel(short, "stopLoss", 102, "US", 2)).toMatchObject({ stopLoss: 102, rr1: 5, rr2: 10, slPct: 2 });
+    expect(updateSetupLevel(short, "target1", 94, "US", 2)).toMatchObject({ target1: 94, rr1: 1.2, tp1Pct: -6 });
+    expect(updateSetupLevel(short, "target2", 70, "US", 2)).toMatchObject({ target2: 70, rr2: 6, tp2Pct: -30 });
+    expect(updateSetupLevel(short, "entry", 98, "US", 2)).toMatchObject({ entry: 98, rr1: 1.14, slPct: 7.14 });
+  });
+
+  it("anti-terbalik LONG: ditahan minimal 1 tick dari tetangga, SL > 0", () => {
+    expect(updateSetupLevel(long, "stopLoss", 130, "US", 2).stopLoss).toBe(99.99);
+    expect(updateSetupLevel(long, "stopLoss", -5, "US", 2).stopLoss).toBe(0.01);
+    expect(updateSetupLevel(long, "entry", 90, "US", 2).entry).toBe(95.01);
+    expect(updateSetupLevel(long, "entry", 115, "US", 2).entry).toBe(109.99);
+    expect(updateSetupLevel(long, "target1", 99, "US", 2).target1).toBe(100.01);
+    expect(updateSetupLevel(long, "target1", 125, "US", 2).target1).toBe(119.99);
+    expect(updateSetupLevel(long, "target2", 105, "US", 2).target2).toBe(110.01);
+  });
+
+  it("anti-terbalik SHORT: urutan SL > Entry > TP1 > TP2 > 0", () => {
+    expect(updateSetupLevel(short, "stopLoss", 90, "US", 2).stopLoss).toBe(100.01);
+    expect(updateSetupLevel(short, "entry", 110, "US", 2).entry).toBe(104.99);
+    expect(updateSetupLevel(short, "entry", 85, "US", 2).entry).toBe(90.01);
+    expect(updateSetupLevel(short, "target1", 101, "US", 2).target1).toBe(99.99);
+    expect(updateSetupLevel(short, "target1", 75, "US", 2).target1).toBe(80.01);
+    expect(updateSetupLevel(short, "target2", 95, "US", 2).target2).toBe(89.99);
+    expect(updateSetupLevel(short, "target2", -3, "US", 2).target2).toBe(0.01);
+  });
+
+  it("tetangga terlalu rapat → nilai lama dipertahankan; harga tidak valid diabaikan", () => {
+    const tight = mk("LONG", 100, 99.99, 100.01, 100.02);
+    expect(updateSetupLevel(tight, "entry", 100.5, "US", 2)).toBe(tight);
+    expect(updateSetupLevel(long, "target1", Number.NaN, "US", 2)).toBe(long);
+    expect(updateSetupLevel(long, "target1", 110.001, "US", 2)).toBe(long);
+  });
+
+  it("IDX: dibulatkan ke fraksi BEI dan jarak minimal 1 tick memakai fraksi di batas", () => {
+    const idx = mk("LONG", 4_980, 4_800, 5_300, 5_600);
+    const t = updateSetupLevel(idx, "target1", 5_312, "IDX", 0);
+    expect(t.target1).toBe(5_300 + 25 * Math.round(12 / 25)); // tick 25 di ≥ 5.000
+    expect(updateSetupLevel(idx, "target1", 5_313, "IDX", 0).target1).toBe(5_325);
+    expect(updateSetupLevel(idx, "stopLoss", 4_833, "IDX", 0).stopLoss).toBe(4_830); // tick 10 di 2.000–4.999
+    for (const [f, p] of [["entry", 3_000], ["stopLoss", 6_000], ["target1", 4_000], ["target2", 5_000]] as const) {
+      const r = updateSetupLevel(idx, f, p, "IDX", 0);
+      for (const v of [r.entry, r.stopLoss, r.target1, r.target2]) expect(isValidIdx(v), `${f} ${v}`).toBe(true);
+      expect(r.stopLoss < r.entry && r.entry < r.target1 && r.target1 < r.target2).toBe(true);
+    }
+    expect(updateSetupLevel(idx, "stopLoss", 6_000, "IDX", 0).stopLoss).toBe(4_970);
+    expect(updateSetupLevel(idx, "entry", 5_400, "IDX", 0).entry).toBe(5_275);
+    const lowIdx = mk("SHORT", 200, 210, 190, 180);
+    expect(updateSetupLevel(lowIdx, "entry", 189, "IDX", 0).entry).toBe(191); // fraksi 1 di < 200
+    expect(updateSetupLevel(lowIdx, "stopLoss", 150, "IDX", 0).stopLoss).toBe(202); // di atas 200 fraksi 2
   });
 });

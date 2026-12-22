@@ -38,6 +38,7 @@ import { ChartFooter } from "./ChartFooter";
 import { ChartLegend, type LegendChip } from "./ChartLegend";
 import { ChartToolbar, type ChartStyle } from "./ChartToolbar";
 import { DrawingOverlay } from "./DrawingOverlay";
+import { SetupOverlay } from "./SetupOverlay";
 import { DrawingToolbar } from "./DrawingToolbar";
 import { ReplayPanel } from "./ReplayPanel";
 import { BandarCalculatorModal } from "@/components/modals/BandarCalculatorModal";
@@ -229,7 +230,10 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
         : null,
     [lockedSetup, lastBar, displayBars],
   );
-  const autoSetup = activeSetup;
+  // Pratinjau saat level digeser di chart (label sumbu harga ikut bergerak); disimpan sebagai rencana terkunci saat dilepas.
+  const [dragPreview, setDragPreview] = useState<{ lockKey: string; setup: AdaptiveSetup } | null>(null);
+  const previewSetup = dragPreview && dragPreview.lockKey === lockKey && activeSetup ? dragPreview.setup : null;
+  const autoSetup = previewSetup ?? activeSetup;
 
   // Multi-Timeframe: bias timeframe besar (HTF) hanya diambil saat Auto Setup aktif; memakai cache client useOhlc.
   const htf = higherTimeframeFor(interval);
@@ -400,6 +404,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           autoScale={chart.autoScale}
           resetToken={resetToken}
           autoSetup={autoSetup}
+          setupBoxes={autoSetup !== null}
           cone={cone?.points ?? null}
           markers={markers}
           onHoverIndex={setHoverIndex}
@@ -481,6 +486,18 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                       : { tone: "neutral", text: htfOhlc.loading ? `HTF ${htf} …` : `HTF ${htf} —`, title: htfOhlc.loading ? `Memuat tren ${htf}` : `Data ${htf} belum cukup untuk menentukan tren` }
                     : undefined
                 }
+              />
+              {/* Di bawah DrawingOverlay: alat gambar tetap prioritas saat mode gambar aktif. */}
+              <SetupOverlay
+                engine={engine}
+                bars={chartBars}
+                setup={activeSetup}
+                market={market}
+                decimals={decimals}
+                locked={lockedSetup !== null}
+                editable={!replayActive}
+                onPreview={(s) => setDragPreview(s ? { lockKey, setup: s } : null)}
+                onCommit={(s) => chart.lockSetup(lockKey, s)}
               />
               <DrawingOverlay engine={engine} bars={chartBars} assetKey={key} decimals={decimals} />
             </>

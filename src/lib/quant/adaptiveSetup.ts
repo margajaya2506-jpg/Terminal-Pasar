@@ -245,3 +245,59 @@ export function setupSummary(s: Pick<AdaptiveSetup, "mode" | "bias" | "slPct" | 
   const f = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(Math.abs(v) < 10 ? 2 : 1).replace(/\.?0+$/, "")}%`;
   return `${s.mode} · ${s.bias} · SL ${f(s.slPct)} · TP1 ${f(s.tp1Pct)} · TP2 ${f(s.tp2Pct)}`;
 }
+
+export type SetupLevelField = "entry" | "stopLoss" | "target1" | "target2";
+
+/** Urutan level searah posisi: SL → Entry → TP1 → TP2 (LONG naik, SHORT turun). */
+const LEVEL_ORDER: readonly SetupLevelField[] = ["stopLoss", "entry", "target1", "target2"];
+
+/** Rasio & persentase turunan dari empat level (pembulatan sama dengan `computeAdaptiveSetup`). */
+export function setupMetrics(levels: Pick<AdaptiveSetup, "entry" | "stopLoss" | "target1" | "target2">) {
+  const { entry, stopLoss, target1, target2 } = levels;
+  const risk = Math.abs(entry - stopLoss);
+  const pct = (v: number) => (entry > 0 ? Math.round(((v - entry) / entry) * 10_000) / 100 : 0);
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  return {
+    rr1: risk > 0 ? r2(Math.abs(target1 - entry) / risk) : 0,
+    rr2: risk > 0 ? r2(Math.abs(target2 - entry) / risk) : 0,
+    slPct: pct(stopLoss),
+    tp1Pct: pct(target1),
+    tp2Pct: pct(target2),
+  };
+}
+
+/**
+ * Geser satu level (mis. hasil drag di chart) dengan aman: harga dibulatkan ke tick (fraksi BEI untuk IDX, `decimals`
+ * untuk aset lain), lalu ditahan agar urutan tidak terbalik dengan jarak minimal 1 tick dari level tetangganya
+ * (LONG: SL < Entry < TP1 < TP2, SL > 0; SHORT: SL > Entry > TP1 > TP2, TP2 > 0). Bila tetangga terlalu rapat untuk
+ * level itu, nilai lama dipertahankan. R:R dan persentase dihitung ulang; field lain (mode, bias, atr, anchorTime) tetap.
+ */
+export function updateSetupLevel(setup: AdaptiveSetup, field: SetupLevelField, rawPrice: number, market: MarketCode, decimals: number): AdaptiveSetup {
+  if (!Number.isFinite(rawPrice)) return setup;
+  const dir: 1 | -1 = setup.bias === "LONG" ? 1 : -1;
+  const minPrice = market === "IDX" ? 1 : 10 ** -decimals;
+  const eps = 1e-9;
+  let v = fix(roundToTick(Math.max(rawPrice, minPrice), market, decimals, "nearest"), market, decimals);
+
+  // Batas bawah/atas harga (dalam arah naik biasa) dari tetangga urutan.
+  const idx = LEVEL_ORDER.indexOf(field);
+  const before = idx > 0 ? setup[LEVEL_ORDER[idx - 1]] : null; // level yang harus "di belakang" (searah -dir)
+  const after = idx < LEVEL_ORDER.length - 1 ? setup[LEVEL_ORDER[idx + 1]] : null; // level yang harus "di depan" (searah +dir)
+  const above = (p: number) => fix(p + tickStep(p, 1, market, decimals), market, decimals);
+  const below = (p: number) => fix(p - tickStep(p, -1, market, decimals), market, decimals);
+  let lo = minPrice;
+  let hi = Number.POSITIVE_INFINITY;
+  if (dir === 1) {
+    if (before !== null) lo = Math.max(lo, above(before));
+    if (after !== null) hi = Math.min(hi, below(after));
+  } else {
+    if (before !== null) hi = Math.min(hi, below(before));
+    if (after !== null) lo = Math.max(lo, above(after));
+  }
+  if (lo > hi + eps) return setup; // tetangga terlalu rapat: tidak bisa digeser tanpa membalik urutan
+  if (v < lo - eps) v = lo;
+  if (v > hi + eps) v = hi;
+  if (v === setup[field]) return setup;
+  const levels = { entry: setup.entry, stopLoss: setup.stopLoss, target1: setup.target1, target2: setup.target2, [field]: v };
+  return { ...setup, ...levels, ...setupMetrics(levels) };
+}
