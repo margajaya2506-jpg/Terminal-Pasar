@@ -54,6 +54,8 @@ export interface AutoSetupLevels {
   entry: number;
   stopLoss: number;
   target1: number;
+  /** Opsional: Target 2 (Auto Setup adaptif). */
+  target2?: number | null;
 }
 
 interface ChartCanvasProps {
@@ -378,7 +380,7 @@ export function ChartCanvas(props: ChartCanvasProps) {
     }
   }, [props.hiddenIndicators, outputs, engine]);
 
-  // 9) Auto Setup: price line Entry / Stop loss / Target 1.
+  // 9) Auto Setup: price line Entry (biru solid) / Stop loss (merah dashed) / Target 1 (hijau dashed) / Target 2 (hijau dotted).
   useEffect(() => {
     const price = priceRef.current;
     if (!price) return;
@@ -390,6 +392,9 @@ export function ChartCanvas(props: ChartCanvasProps) {
       price.createPriceLine({ price: lv.entry, color: palette.accent, lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: "Entry" }),
       price.createPriceLine({ price: lv.stopLoss, color: palette.down, lineWidth: 2, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Stop loss" }),
       price.createPriceLine({ price: lv.target1, color: palette.up, lineWidth: 2, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Target 1" }),
+      ...(lv.target2 != null
+        ? [price.createPriceLine({ price: lv.target2, color: palette.up, lineWidth: 2, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: "Target 2" })]
+        : []),
     ];
   }, [props.autoSetup, palette, engine]);
 

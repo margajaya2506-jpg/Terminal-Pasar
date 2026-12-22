@@ -2,7 +2,15 @@
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import type { ChartInterval } from "@/data/types";
+import type { AdaptiveSetup, SetupModeOverride } from "@/lib/quant/adaptiveSetup";
 import { DEFAULT_FAVORITE_INDICATORS } from "@/lib/ta/catalog";
+
+/** Auto Setup yang sedang tampil di Supercharts (dibaca Position Sizer di sidebar). */
+export interface LiveSetup extends AdaptiveSetup {
+  key: string;
+  interval: ChartInterval;
+}
 
 export const MAX_COMPARE = 3;
 export const COMPARE_COLORS = ["#f59e0b", "#22d3ee", "#e879f9"] as const;
@@ -22,6 +30,12 @@ interface ChartState {
   /** Fitur Kejora Quant di chart (dipakai toolbar, chip legend, dan modal Indicators). */
   coneEnabled: boolean;
   autoSetupEnabled: boolean;
+  /** Gaya Auto Setup: AUTO mengikuti timeframe chart. */
+  setupMode: SetupModeOverride;
+  /** Tidak disimpan: level Auto Setup aktif dari timeframe chart. */
+  liveSetup: LiveSetup | null;
+  setSetupMode: (mode: SetupModeOverride) => void;
+  setLiveSetup: (setup: LiveSetup | null) => void;
 
   toggleIndicator: (id: string) => void;
   removeIndicator: (id: string) => void;
@@ -59,6 +73,10 @@ export const useChartStore = create<ChartState>()(
       autoScale: true,
       coneEnabled: false,
       autoSetupEnabled: false,
+      setupMode: "AUTO",
+      liveSetup: null,
+      setSetupMode: (setupMode) => set({ setupMode }),
+      setLiveSetup: (liveSetup) => set({ liveSetup }),
 
       toggleIndicator: (id) =>
         set((s) =>
@@ -108,6 +126,7 @@ export const useChartStore = create<ChartState>()(
         favoriteIndicators: s.favoriteIndicators,
         coneEnabled: s.coneEnabled,
         autoSetupEnabled: s.autoSetupEnabled,
+        setupMode: s.setupMode,
       }),
     },
   ),

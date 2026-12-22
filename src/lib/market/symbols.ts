@@ -51,8 +51,8 @@ export function decimalsFromTick(tick: string | number): number {
   return Math.min(10, Math.round(-Math.log10(t)));
 }
 
-const MARKETS: MarketCode[] = ["IDX", "US", "CRYPTO", "COMMODITIES", "FX", "BONDS", "INDEX"];
-export const isMarketCode = (m: string): m is MarketCode => (MARKETS as string[]).includes(m);
+export const MARKET_CODES: MarketCode[] = ["IDX", "US", "CRYPTO", "COMMODITIES", "FX", "BONDS", "INDEX"];
+export const isMarketCode = (m: string): m is MarketCode => (MARKET_CODES as string[]).includes(m);
 
 /** Metadata ticker dinamis (tanpa I/O). `null` bila pasar/format tidak valid. */
 export function dynamicMeta(marketRaw: string, symbolRaw: string, extra: Partial<Pick<AssetMeta, "name" | "exchange" | "decimals" | "sector">> = {}): AssetMeta | null {

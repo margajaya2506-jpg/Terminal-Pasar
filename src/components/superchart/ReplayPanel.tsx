@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { History, LogOut, Pause, Play, RotateCcw, SkipForward } from "lucide-react";
+import { BookPlus, History, LogOut, Pause, Play, RotateCcw, SkipForward } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
-import type { MarketCode, OhlcBar } from "@/data/types";
+import type { ChartInterval, MarketCode, OhlcBar } from "@/data/types";
+import { replayTradesToJournal } from "@/lib/journal/replay";
+import { useJournalStore } from "@/store/useJournalStore";
 import type { ExitReason } from "@/lib/backtest/types";
 import { cn } from "@/lib/cn";
 import { formatNumber, trendClass } from "@/lib/format";
@@ -33,6 +35,9 @@ interface ReplayPanelProps {
   index: number;
   onIndexChange: (index: number) => void;
   market: MarketCode;
+  /** Simbol & interval untuk catatan Journal. */
+  symbol: string;
+  interval: ChartInterval;
   decimals: number;
   currency: string;
   onMarkers: (markers: TradeMarker[] | null) => void;
@@ -79,7 +84,9 @@ function PctInput({ label, value, onChange, testId }: { label: string; value: nu
 }
 
 /** Bar Replay + paper trading manual di bawah kanvas Supercharts. */
-export function ReplayPanel({ bars, index, onIndexChange, market, decimals, currency, onMarkers, onExit }: ReplayPanelProps) {
+export function ReplayPanel({ bars, index, onIndexChange, market, symbol, interval, decimals, currency, onMarkers, onExit }: ReplayPanelProps) {
+  const addMany = useJournalStore((s) => s.addMany);
+  const [journalMsg, setJournalMsg] = useState<string | null>(null);
   const [cfg, setCfg] = useState<ReplayConfig>(() => defaultReplayConfig(market));
   const [startIndex, setStartIndex] = useState(index);
   const [sim, setSim] = useState<ReplayState | null>(() => (bars[index] ? createReplayState(cfg, bars[index], index) : null));
@@ -184,6 +191,10 @@ export function ReplayPanel({ bars, index, onIndexChange, market, decimals, curr
 
   const pos = sim.position;
   const shown = bars[sim.index];
+  const saveToJournal = () => {
+    const added = addMany(replayTradesToJournal(sim.trades, { symbol, market, interval }));
+    setJournalMsg(added > 0 ? `${added} trade disimpan ke Journal.` : "Semua trade replay ini sudah ada di Journal.");
+  };
 
   return (
     <section data-testid="replay-panel" aria-label="Bar Replay" className="@container flex max-h-[46vh] min-h-[180px] shrink-0 flex-col border-t border-line bg-panel">
@@ -320,6 +331,20 @@ export function ReplayPanel({ bars, index, onIndexChange, market, decimals, curr
               {label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={saveToJournal}
+            disabled={sim.trades.length === 0}
+            data-testid="replay-save-journal"
+            className="ml-2 flex h-6 items-center gap-1 rounded-sm border border-line px-2 text-[11px] text-fg hover:bg-hover disabled:opacity-50"
+          >
+            <BookPlus className="h-3 w-3" /> Simpan ke Journal
+          </button>
+          {journalMsg && (
+            <span className="text-[10px] text-up" data-testid="replay-journal-msg">
+              {journalMsg}
+            </span>
+          )}
           <span className="ml-auto text-[10px] text-subtle">
             Kas {money(summary.cash)} {currency} · fee {formatNumber(cfg.buyFeePct, 2)}% / {formatNumber(cfg.sellFeePct, 2)}% · lot {market === "IDX" ? "100" : market === "CRYPTO" ? "0,0001" : "1"}
           </span>

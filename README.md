@@ -56,6 +56,8 @@ Salin `.env.example` ke `.env.local`.
   trade log, serta marker BUY/SELL di chart.
 - **Fase 8 · Histori, replay & stream:** range default lebih lebar dan histori lama dimuat otomatis saat chart digeser
   ke kiri, Bar Replay + paper trading manual, candle crypto live lewat WebSocket Binance, dan Bandingkan Semua Strategi.
+- **Fase 9 · Setup adaptif, sizing & jurnal:** Auto Setup mengikuti timeframe chart (Scalp/Intraday/Swing, TP1/TP2),
+  kalkulator Position Sizing & Lot di panel detail aset, dan Trading Journal dengan analytics + Export CSV.
 
 ## Arsitektur
 
@@ -229,6 +231,42 @@ sama → SL). Fee & lot memakai default backtester (IDX 0,15%/0,25%, lot 100; la
 riwayat trade; marker BUY/SELL tampil di chart. Selama replay, stream, auto-load histori, dan Auto Setup (level Quant dari
 data terbaru) dimatikan agar tidak ada look-ahead.
 
+### Auto Setup adaptif (`src/lib/quant/adaptiveSetup.ts`)
+
+Saat **⚡ Auto Setup** aktif, Entry / Stop loss / Target 1 / Target 2 dihitung dari ATR14 bar yang sedang tampil di chart
+(ikut timeframe dan Bar Replay, tanpa look-ahead), bukan lagi ATR harian Quant Engine.
+
+| Mode | Interval (Auto) | SL | TP1 | TP2 |
+| --- | --- | --- | --- | --- |
+| SCALP | 1m, 5m | 1,0×ATR | 1,5×ATR | 2,5×ATR |
+| INTRADAY | 15m, 30m, 1H, 4H | 1,25×ATR | 2,0×ATR | 3,25×ATR |
+| SWING | 1D, 1W | 1,25×ATR | 2,5×ATR | 4,0×ATR |
+
+Bias: LONG bila EMA9 > EMA21 dan close ≥ EMA21, SHORT bila EMA9 < EMA21 dan close < EMA21 (selain itu EMA9 vs EMA21).
+IDX dibulatkan ke fraksi BEI (`ticks.ts`; SL menjauhi entry) dengan jarak minimal 1 tick Entry–SL, Entry–TP1, dan TP1–TP2.
+Chart menggambar 4 garis (Entry biru solid, SL merah dashed, TP1 hijau dashed, TP2 hijau dotted); legend menampilkan
+mis. `SCALP · LONG · SL −0.4% · TP1 +0.7% · TP2 +1.2%` dan pemilih Auto / Scalp / Intraday / Swing (tersimpan).
+Butuh minimal 22 bar. Level aktif juga dipakai kartu level dan Position Sizer di panel detail aset.
+
+### Position Sizing & Lot (`src/lib/quant/positionSizing.ts`, `PositionSizerCard.tsx`)
+
+Qty = (modal × risiko%) ÷ rugi per unit bila kena SL (termasuk fee beli & jual), dibatasi saldo (`cappedByCapital`).
+IDX dibulatkan ke bawah kelipatan 100 lembar (lot), US 1 saham, crypto 0,0001. Fee default IDX 0,15% / 0,25%, lainnya
+0,10% / 0,10%. Output: anggaran risiko, qty & lot, biaya posisi (+ fee beli) & % modal, estimasi rugi bersih bila SL,
+profit bersih TP1/TP2. Warning untuk SL = Entry, arah level berlawanan, saldo kurang dari 1 lot BEI, atau risiko terlalu
+kecil. Kartu di panel detail aset terisi otomatis dari Auto Setup aktif di Supercharts (atau level Quant harian di
+Markets), bisa diedit manual; modal & risiko% disimpan terpisah untuk IDR dan USD (`terminal-pasar-sizer`).
+
+### Trading Journal (`src/lib/journal/`, `useJournalStore.ts`, `JournalModal.tsx`)
+
+Tombol **Trading Journal** (ikon buku) di rail kanan membuka 3 tab: Ringkasan & Analytics (KPI, breakdown per gaya, per tag,
+simbol teratas, tag terbaik/terburuk), Riwayat Trade (hapus per baris), dan + Catat Trade (otomatis terisi simbol aktif,
+bias & gaya dari Auto Setup; fee otomatis bisa diganti; qty IDX wajib kelipatan 100). Tag preset: Sesuai Plan, Breakout,
+Pullback, FOMO, Cut Loss Telat, Take Profit Cepat. Data di localStorage (`terminal-pasar-journal`, maks. 2.000 entri).
+**Export CSV** (`journalToCsv`): header + satu baris per trade, CRLF, BOM UTF-8, sel teks yang diawali `= + - @`
+dinetralkan agar aman dibuka di Excel. Di Bar Replay, **Simpan ke Journal** memasukkan trade replay yang sudah ditutup
+(tanpa dobel simpan).
+
 ### Bandingkan Semua Strategi
 
 `compareAllStrategies(bars, baseConfig)` menjalankan EMA Cross, RSI Reversion, Breakout 20, dan Triple Barrier dengan
@@ -298,4 +336,6 @@ Bond Yields, KPI Consensus Accuracy, skala warna inflasi, geometri peta, dataset
 fallback saat provider gagal), resolver ticker dinamis di ohlc/quant, serta Strategy Backtester (4 strategi, biaya
 beli/jual, lot 100 IDX, SL menang bila SL & TP di candle yang sama, KPI dan equity curve). Fase 8 menambah test Bar Replay
 (BUY/SELL, lot 100, fee, SL/TP otomatis, rekap Win/Loss), `compareAllStrategies`, range default baru, batch `endTime`
-Binance + penggabungan tanpa duplikasi, dan parser stream kline.
+Binance + penggabungan tanpa duplikasi, dan parser stream kline. Fase 9 menambah test Auto Setup adaptif (SCALP vs SWING,
+fraksi BEI, override), position sizing (lot 100, batas saldo, fee, net TP1/TP2/SL), dan analytics jurnal (KPI, breakdown,
+CSV, konversi trade replay).

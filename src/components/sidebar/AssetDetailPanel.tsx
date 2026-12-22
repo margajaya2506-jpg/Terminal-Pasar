@@ -8,7 +8,9 @@ import { useQuant } from "@/hooks/useQuant";
 import { SUB_SCORE_LABEL } from "@/lib/quant/scoring";
 import { cn } from "@/lib/cn";
 import { formatChange, formatNumber, formatPct, formatPercentFromRatio, formatPrice, trendClass } from "@/lib/format";
+import { useChartStore } from "@/store/useChartStore";
 import { useTerminalStore } from "@/store/useTerminalStore";
+import { PositionSizerCard } from "./PositionSizerCard";
 
 const SUB_SCORE_ORDER: (keyof QuantSubScores)[] = ["trend", "momentum", "volatility", "volume"];
 
@@ -44,6 +46,9 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
   // Hasil engine dipakai hanya bila cocok dengan simbol aktif; selama memuat pakai profil cadangan.
   const q = quant.data && quant.data.key === activeKey ? quant.data : null;
   const profile = q?.profile ?? getQuantProfile(activeKey, asset?.last);
+  // Auto Setup adaptif dari Supercharts (timeframe aktif) bila sedang tampil untuk simbol ini; selain itu Quant harian.
+  const liveSetup = useChartStore((s) => (s.liveSetup && s.liveSetup.key === activeKey ? s.liveSetup : null));
+  const liveLabel = liveSetup ? `Auto Setup ${liveSetup.interval} · ${liveSetup.mode}` : null;
 
   if (!asset) {
     return <div className="p-4 text-xs text-muted">Pilih simbol dari watchlist atau pencarian.</div>;
@@ -71,12 +76,14 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
         >
           <ArrowUpRight className="h-3.5 w-3.5" /> Chart
         </button>
+        {liveSetup && <PositionSizerCard asset={asset} levels={liveSetup} sourceLabel={liveLabel ?? ""} />}
       </div>
     );
   }
 
   const fav = favorites.includes(activeKey);
-  const { levels, stats } = profile;
+  const { stats } = profile;
+  const levels = liveSetup ?? profile.levels;
   const pctFromEntry = (v: number) => ((v - levels.entry) / levels.entry) * 100;
   const edge = (profile.mlWinProb - profile.baseRate) * 100;
   const isLive = q?.status === "live";
@@ -166,14 +173,18 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
       </div>
 
       {/* Level cards */}
-      <div className="grid grid-cols-3 gap-1.5">
-        {(
-          [
-            { label: "Entry", value: levels.entry, tone: "text-fg", border: "border-line" },
-            { label: "Stop loss", value: levels.stopLoss, tone: "text-down", border: "border-down/40" },
-            { label: "Target 1", value: levels.target1, tone: "text-up", border: "border-up/40" },
-          ] as const
-        ).map((c) => (
+      {liveSetup && (
+        <p className="-mb-2 text-[10px] text-subtle" data-testid="level-source">
+          Level dari {liveLabel} · {liveSetup.bias}
+        </p>
+      )}
+      <div className={cn("grid gap-1.5", liveSetup ? "grid-cols-4" : "grid-cols-3")} data-testid="level-cards">
+        {[
+          { label: "Entry", value: levels.entry, tone: "text-fg", border: "border-line" },
+          { label: "Stop loss", value: levels.stopLoss, tone: "text-down", border: "border-down/40" },
+          { label: "Target 1", value: levels.target1, tone: "text-up", border: "border-up/40" },
+          ...(liveSetup ? [{ label: "Target 2", value: liveSetup.target2, tone: "text-up", border: "border-up/40" }] : []),
+        ].map((c) => (
           <div key={c.label} className={cn("rounded-md border bg-panel-2 px-2 py-1.5", c.border)}>
             <div className="text-[10px] text-subtle">{c.label}</div>
             <div className={cn("num text-[13px] font-semibold", c.tone)}>{formatPrice(asset, c.value)}</div>
@@ -183,6 +194,8 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
           </div>
         ))}
       </div>
+
+      <PositionSizerCard asset={asset} levels={levels} sourceLabel={liveLabel ?? "Quant harian"} />
 
       {/* Key quant stats */}
       <div>

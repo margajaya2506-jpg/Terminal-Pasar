@@ -35,10 +35,12 @@ interface ChartLegendProps {
   historyNote?: string | null;
   /** Mode Bar Replay aktif. */
   replay?: boolean;
+  /** Pemilih cepat gaya Auto Setup (tampil saat Auto Setup aktif). */
+  setupMode?: { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void };
 }
 
 /** Legend mengambang kiri atas: SYMBOL · INTERVAL, status, OHLCV & %Chg (ikut crosshair), chip aktif. */
-export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay }: ChartLegendProps) {
+export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay, setupMode }: ChartLegendProps) {
   const fmt = (v: number) => formatPrice({ decimals }, v);
   const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
   return (
@@ -85,6 +87,21 @@ export function ChartLegend({ symbol, interval, decimals, status, loading, bar, 
         </div>
       ) : (
         !loading && <div className="text-subtle">Tidak ada data untuk rentang ini.</div>
+      )}
+      {setupMode && (
+        <div className="pointer-events-auto flex w-fit items-center gap-0.5 rounded-sm border border-line bg-panel/90 p-0.5 backdrop-blur-sm" role="group" aria-label="Gaya Auto Setup" data-testid="setup-mode">
+          {setupMode.options.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              aria-pressed={setupMode.value === o.value}
+              onClick={() => setupMode.onChange(o.value)}
+              className={cn("rounded-[3px] px-1.5 py-px text-[10px]", setupMode.value === o.value ? "bg-accent-soft text-accent" : "text-muted hover:text-fg")}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
       )}
       {chips.length > 0 && (
         <div className="pointer-events-auto flex flex-wrap gap-1" data-testid="legend-chips">

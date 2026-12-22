@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CompareModal } from "@/components/modals/CompareModal";
 import { IndicatorsModal } from "@/components/modals/IndicatorsModal";
 import { REGISTRY_MAP } from "@/data/assetRegistry";
-import { getQuantProfile, type Asset, type ChartInterval, type MarketCode, type OhlcRange } from "@/data/mockMarketData";
+import { type Asset, type ChartInterval, type MarketCode, type OhlcRange } from "@/data/mockMarketData";
 import type { OhlcBar, OhlcResponse } from "@/data/types";
 import { useBinanceStream } from "@/hooks/useBinanceStream";
 import { ohlcUrl, useOhlc, useOhlcMulti } from "@/hooks/useOhlc";
@@ -12,6 +12,7 @@ import { useQuant } from "@/hooks/useQuant";
 import { INTERVAL_SECONDS, nextHistoryRange } from "@/lib/market/intervals";
 import { defaultReplayStart } from "@/lib/replay/engine";
 import { MAX_HISTORY_LOADS, applyLiveBar, mergeOlderBars, olderEndTime } from "@/lib/superchart/history";
+import { SETUP_MODE_LABEL, computeAdaptiveSetup, setupSummary, type SetupModeOverride } from "@/lib/quant/adaptiveSetup";
 import { computeCone, type ConePoint } from "@/lib/quant/cone";
 import { formatPct } from "@/lib/format";
 import { INDICATOR_MAP } from "@/lib/ta/catalog";
@@ -169,12 +170,17 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
     [chart.compare, compareData],
   );
 
-  // Auto Setup: level triple-barrier dari Quant Engine (ATR14 harian); selama memuat pakai profil cadangan.
-  const autoSetup = useMemo(() => {
-    // Saat replay, level Quant (dihitung dari data terbaru) disembunyikan agar tidak membocorkan masa depan.
-    if (!toggles.autoSetup || replayActive) return null;
-    return q?.profile.levels ?? getQuantProfile(key, asset?.last)?.levels ?? null;
-  }, [toggles.autoSetup, replayActive, q, key, asset?.last]);
+  // Auto Setup adaptif: Entry/SL/TP1/TP2 dari ATR14 bar yang sedang tampil (ikut timeframe & replay, tanpa look-ahead).
+  const adaptive = useMemo(
+    () => (toggles.autoSetup ? computeAdaptiveSetup({ bars: displayBars, interval, market, decimals, modeOverride: chart.setupMode }) : null),
+    [toggles.autoSetup, displayBars, interval, market, decimals, chart.setupMode],
+  );
+  const autoSetup = adaptive;
+  const setLiveSetup = chart.setLiveSetup;
+  useEffect(() => {
+    setLiveSetup(adaptive ? { ...adaptive, key, interval } : null);
+  }, [adaptive, key, interval, setLiveSetup]);
+  useEffect(() => () => setLiveSetup(null), [setLiveSetup]);
 
   // Cone: dihitung dari bar aktif (mengikuti interval chart); cadangan cone harian dari endpoint quant.
   const cone = useMemo(() => {
@@ -210,7 +216,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           {
             id: "setup",
             label: "⚡ Auto Setup",
-            note: autoSetup ? (q ? `${q.profile.bias} · triple-barrier` : "memuat…") : "tidak ada profil",
+            note: adaptive ? setupSummary(adaptive) : main.loading ? "memuat…" : "butuh ≥ 22 bar",
             onRemove: () => chart.setFeature("autoSetup", false),
           },
         ]
@@ -320,6 +326,15 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                 historyLoading={historyLoading}
                 historyNote={replayActive ? null : historyNote}
                 replay={replayActive}
+                setupMode={
+                  toggles.autoSetup
+                    ? {
+                        value: chart.setupMode,
+                        options: (Object.keys(SETUP_MODE_LABEL) as SetupModeOverride[]).map((m) => ({ value: m, label: SETUP_MODE_LABEL[m] })),
+                        onChange: (v) => chart.setSetupMode(v as SetupModeOverride),
+                      }
+                    : undefined
+                }
               />
               <DrawingOverlay engine={engine} bars={chartBars} assetKey={key} decimals={decimals} />
             </>
@@ -333,6 +348,8 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           index={replayIndex}
           onIndexChange={setReplayIndex}
           market={market}
+          symbol={symbol}
+          interval={interval}
           decimals={decimals}
           currency={asset?.currency ?? ""}
           onMarkers={setReplayMarkers}
