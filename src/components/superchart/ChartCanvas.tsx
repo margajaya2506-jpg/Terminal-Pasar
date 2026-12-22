@@ -11,6 +11,9 @@ import {
   LineStyle,
   PriceScaleMode,
   createChart,
+  createSeriesMarkers,
+  type ISeriesMarkersPluginApi,
+  type SeriesMarker,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
@@ -39,6 +42,12 @@ export interface CompareSeriesInput {
   bars: OhlcBar[];
 }
 
+export interface TradeMarker {
+  time: number;
+  side: "BUY" | "SELL";
+  text: string;
+}
+
 export interface AutoSetupLevels {
   entry: number;
   stopLoss: number;
@@ -62,6 +71,8 @@ interface ChartCanvasProps {
   autoSetup: AutoSetupLevels | null;
   /** Titik proyeksi Probability Cone (20 bar setelah bar terakhir), null = mati. */
   cone: ConePoint[] | null;
+  /** Marker BUY/SELL hasil backtest (null = tidak tampil). */
+  markers?: TradeMarker[] | null;
   onHoverIndex: (index: number | null) => void;
   /** Overlay (legend, drawing) yang dirender di atas kanvas; menerima engine saat siap. */
   children?: (engine: ChartEngine | null, bars: OhlcBar[]) => ReactNode;
@@ -94,6 +105,7 @@ export function ChartCanvas(props: ChartCanvasProps) {
   const indicatorRef = useRef<{ series: ISeriesApi<SeriesType>[]; byId: Map<string, ISeriesApi<SeriesType>[]> }>({ series: [], byId: new Map() });
   const setupLinesRef = useRef<IPriceLine[]>([]);
   const coneRef = useRef<ISeriesApi<"Line">[]>([]);
+  const markersRef = useRef<{ series: ISeriesApi<SeriesType>; api: ISeriesMarkersPluginApi<Time> } | null>(null);
   /** dataKey terakhir yang sudah digulir agar proyeksi cone terlihat (null = cone mati). */
   const coneShownKey = useRef<string | null>(null);
   const fittedKey = useRef<string | null>(null);
@@ -138,6 +150,7 @@ export function ChartCanvas(props: ChartCanvasProps) {
       indicatorRef.current = { series: [], byId: new Map() };
       setupLinesRef.current = [];
       coneRef.current = [];
+      markersRef.current = null;
       setEngine(null);
     };
   }, []);
@@ -366,6 +379,27 @@ export function ChartCanvas(props: ChartCanvasProps) {
       coneShownKey.current = props.dataKey;
     }
   }, [props.cone, lastBar, palette, engine, props.dataKey]);
+
+  // 11) Marker BUY (panah hijau di bawah candle entry) & SELL (panah merah di atas candle exit) — API resmi v5.
+  useEffect(() => {
+    const price = priceRef.current;
+    if (!price) return;
+    const list: SeriesMarker<Time>[] = (props.markers ?? [])
+      .slice()
+      .sort((a, b) => a.time - b.time)
+      .map((m) =>
+        m.side === "BUY"
+          ? { time: m.time as UTCTimestamp, position: "belowBar", color: palette.up, shape: "arrowUp", text: m.text }
+          : { time: m.time as UTCTimestamp, position: "aboveBar", color: palette.down, shape: "arrowDown", text: m.text },
+      );
+    if (markersRef.current && markersRef.current.series !== price) markersRef.current = null;
+    if (!markersRef.current) {
+      if (list.length === 0) return;
+      markersRef.current = { series: price, api: createSeriesMarkers(price, list) };
+    } else {
+      markersRef.current.api.setMarkers(list);
+    }
+  }, [props.markers, palette, engine]);
 
   return (
     <div className="relative min-h-0 min-w-0 flex-1 bg-panel">

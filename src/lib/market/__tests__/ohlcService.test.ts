@@ -69,8 +69,10 @@ describe("getOhlc", () => {
     expect(res.status).toBe("mock");
   });
 
-  it("simbol tidak terdaftar → null", async () => {
-    expect(await getOhlc({ market: "IDX", symbol: "ZZZZ", interval: "1D", range: "1M" }, deps(() => json([])).deps)).toBeNull();
+  it("simbol dengan format tidak valid → null", async () => {
+    for (const [market, symbol] of [["IDX", "ZZ!Z"], ["IDX", "TOOLONG"], ["US", "A B"], ["XYZ", "AAPL"], ["CRYPTO", "<script>"]]) {
+      expect(await getOhlc({ market, symbol, interval: "1D", range: "1M" }, deps(() => json([])).deps)).toBeNull();
+    }
   });
 
   it("generator cadangan: batas jumlah bar", () => {

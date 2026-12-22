@@ -2,7 +2,7 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 export const DEFAULT_TIMEOUT_MS = 6_000;
 
-const BROWSER_UA =
+export const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
 /** GET JSON dengan AbortSignal bersama; melempar error untuk status non-2xx. */

@@ -1,6 +1,6 @@
 "use client";
 
-import { AreaChart, CandlestickChart, ChevronDown, Layers, Plus, Triangle, Zap } from "lucide-react";
+import { AreaChart, CandlestickChart, ChevronDown, FlaskConical, Layers, Plus, Triangle, Zap } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { CHART_INTERVALS, MARKET_META, type Asset, type ChartInterval } from "@/data/mockMarketData";
 import { cn } from "@/lib/cn";
@@ -27,6 +27,8 @@ interface ChartToolbarProps {
   onIntervalChange: (iv: ChartInterval) => void;
   onChartStyleChange: (style: ChartStyle) => void;
   onToggle: (key: keyof ChartToggles) => void;
+  backtestOpen?: boolean;
+  onToggleBacktest?: () => void;
 }
 
 function ToolButton({
@@ -136,6 +138,11 @@ export function ChartToolbar(props: ChartToolbarProps) {
         <ToolButton active={toggles.autoSetup} onClick={() => props.onToggle("autoSetup")} title="Triple-Barrier Auto Setup: Entry / Stop loss / Target 1">
           <Zap className="h-3.5 w-3.5" /> Auto Setup
         </ToolButton>
+        {props.onToggleBacktest && (
+          <ToolButton active={props.backtestOpen} onClick={props.onToggleBacktest} title="Strategy Backtester (simulasi win/loss)">
+            <FlaskConical className="h-3.5 w-3.5" /> Backtest
+          </ToolButton>
+        )}
       </div>
     </div>
   );

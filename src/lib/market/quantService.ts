@@ -1,10 +1,11 @@
-import { FALLBACK_QUOTES, assetKey, getAssetMeta } from "@/data/assetRegistry";
+import { FALLBACK_QUOTES, assetKey } from "@/data/assetRegistry";
 import { getQuantProfile } from "@/data/mockMarketData";
 import type { OhlcResponse, QuantResponse } from "@/data/types";
 import { runQuant } from "@/lib/quant/engine";
 import { round } from "@/lib/quant/stats";
 import { microstructure } from "@/lib/quant/ticks";
 import { getOhlc, type OhlcServiceDeps } from "./ohlcService";
+import { resolveAssetMeta } from "./symbols";
 import { TTLCache } from "./ttlCache";
 
 export const QUANT_TTL_MS = 5 * 60_000;
@@ -16,8 +17,11 @@ export interface QuantServiceDeps extends OhlcServiceDeps {
 const g = globalThis as unknown as { __tpQuantCache?: TTLCache<QuantResponse> };
 const sharedCache = (g.__tpQuantCache ??= new TTLCache<QuantResponse>());
 
-/** Bentuk respons dari OHLC harian 1Y. Pure (tanpa I/O) supaya mudah diuji. */
-export function buildQuantResponse(ohlc: OhlcResponse, decimals: number, nowMs: number): QuantResponse {
+/**
+ * Bentuk respons dari OHLC harian 1Y. Pure (tanpa I/O) supaya mudah diuji.
+ * `null` bila histori < 30 bar dan simbol tidak punya profil cadangan (ticker dinamis).
+ */
+export function buildQuantResponse(ohlc: OhlcResponse, decimals: number, nowMs: number): QuantResponse | null {
   const run = runQuant(ohlc.bars, { market: ohlc.market, symbol: ohlc.symbol, decimals });
   const updatedAt = new Date(nowMs).toISOString();
   /** Presisi angka turunan (cone, ATR): 2 digit lebih halus dari harga. */
@@ -25,13 +29,15 @@ export function buildQuantResponse(ohlc: OhlcResponse, decimals: number, nowMs: 
   if (!run) {
     const key = ohlc.key;
     const last = ohlc.bars.at(-1)?.close ?? FALLBACK_QUOTES[key]?.last ?? 0;
+    const profile = getQuantProfile(key, last);
+    if (!profile) return null;
     return {
       key,
       status: "mock",
       source: "fallback",
       updatedAt,
       historyBars: ohlc.bars.length,
-      profile: getQuantProfile(key, last)!,
+      profile,
       cone: [],
       cone20Pct: { up1s: 0, down1s: 0 },
       microstructure: microstructure(ohlc.market, decimals, last),
@@ -40,7 +46,7 @@ export function buildQuantResponse(ohlc: OhlcResponse, decimals: number, nowMs: 
   }
   return {
     key: ohlc.key,
-    status: ohlc.status,
+    status: ohlc.status === "live" ? "live" : "mock",
     source: "engine",
     updatedAt,
     historyBars: run.historyBars,
@@ -70,9 +76,12 @@ export function buildQuantResponse(ohlc: OhlcResponse, decimals: number, nowMs: 
   };
 }
 
-/** Quant untuk satu simbol (OHLC harian 1Y). `null` bila simbol tidak terdaftar. */
+/**
+ * Quant untuk satu simbol (OHLC harian 1Y), termasuk ticker dinamis.
+ * `null` bila simbol tidak valid atau histori tidak cukup (route membedakan keduanya lewat `resolveAssetMeta`).
+ */
 export async function getQuant(market: string, symbol: string, deps: QuantServiceDeps = {}): Promise<QuantResponse | null> {
-  const meta = getAssetMeta(market, symbol);
+  const meta = resolveAssetMeta(market, symbol);
   if (!meta) return null;
   const key = assetKey(meta.market, meta.symbol);
   const cache = deps.quantCache ?? sharedCache;
@@ -80,7 +89,8 @@ export async function getQuant(market: string, symbol: string, deps: QuantServic
   if (hit) return hit;
   const ohlc = await getOhlc({ market: meta.market, symbol: meta.symbol, interval: "1D", range: "1Y" }, deps);
   if (!ohlc) return null;
-  const res = buildQuantResponse(ohlc, meta.decimals, (deps.now ?? Date.now)());
+  const res = buildQuantResponse(ohlc, ohlc.decimals ?? meta.decimals, (deps.now ?? Date.now)());
+  if (!res) return null;
   cache.set(key, res, QUANT_TTL_MS);
   return res;
 }

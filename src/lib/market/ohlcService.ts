@@ -1,4 +1,4 @@
-import { FALLBACK_QUOTES, assetKey, getAssetMeta } from "@/data/assetRegistry";
+import { FALLBACK_QUOTES, assetKey } from "@/data/assetRegistry";
 import type { ChartInterval, OhlcBar, OhlcRange, OhlcResponse } from "@/data/types";
 import { generateFallbackOhlc } from "./fallbackOhlc";
 import { DEFAULT_TIMEOUT_MS, timeoutController, type FetchLike } from "./http";
@@ -13,6 +13,7 @@ import {
 import { fetchBinanceKlines } from "./providers/binance";
 import { aggregateBars, fetchYahooOhlc } from "./providers/yahoo";
 import { getCachedQuote } from "./quotesService";
+import { decimalsForPrice, resolveAssetMeta } from "./symbols";
 import { TTLCache } from "./ttlCache";
 
 export const OHLC_TTL_MS = 45_000;
@@ -35,9 +36,13 @@ export interface OhlcRequest {
   range: OhlcRange;
 }
 
-/** `null` bila simbol tidak terdaftar. Selain itu tidak pernah melempar error. */
+/**
+ * `null` bila simbol tidak terdaftar dan formatnya tidak valid. Selain itu tidak pernah melempar error.
+ * Ticker dinamis (di luar registry) dipetakan otomatis ke Yahoo/Binance; bila provider gagal,
+ * responsnya `status: "unavailable"` tanpa bar (tidak ada harga karangan untuk ticker yang tidak dikenal).
+ */
 export async function getOhlc(req: OhlcRequest, depsIn: OhlcServiceDeps = {}): Promise<OhlcResponse | null> {
-  const meta = getAssetMeta(req.market, req.symbol);
+  const meta = resolveAssetMeta(req.market, req.symbol);
   if (!meta) return null;
   const fetchImpl = depsIn.fetchImpl ?? ((input, init) => fetch(input, init));
   const now = depsIn.now ?? Date.now;
@@ -67,6 +72,8 @@ export async function getOhlc(req: OhlcRequest, depsIn: OhlcServiceDeps = {}): P
         if (req.interval === "4H") bars = aggregateBars(bars, INTERVAL_SECONDS["4H"]);
       }
       if (bars.length > 0) {
+        const last = bars[bars.length - 1].close;
+        const decimals = meta.dynamic && (meta.market === "CRYPTO" || meta.market === "FX") ? decimalsForPrice(last) : meta.decimals;
         const res: OhlcResponse = {
           ...base,
           effectiveRange,
@@ -74,6 +81,7 @@ export async function getOhlc(req: OhlcRequest, depsIn: OhlcServiceDeps = {}): P
           source: meta.provider,
           updatedAt: new Date(now()).toISOString(),
           bars,
+          decimals,
         };
         cache.set(cacheKey, res, OHLC_TTL_MS);
         return res;
@@ -83,6 +91,20 @@ export async function getOhlc(req: OhlcRequest, depsIn: OhlcServiceDeps = {}): P
     } finally {
       t.done();
     }
+  }
+
+  if (meta.dynamic || !FALLBACK_QUOTES[key]) {
+    const res: OhlcResponse = {
+      ...base,
+      effectiveRange: req.range,
+      status: "unavailable",
+      source: "mock",
+      updatedAt: new Date(now()).toISOString(),
+      bars: [],
+      decimals: meta.decimals,
+    };
+    cache.set(cacheKey, res, OHLC_FALLBACK_TTL_MS);
+    return res;
   }
 
   const quote = getCachedQuote(key) ?? FALLBACK_QUOTES[key];
@@ -102,6 +124,7 @@ export async function getOhlc(req: OhlcRequest, depsIn: OhlcServiceDeps = {}): P
       range: req.range,
       nowMs: now(),
     }),
+    decimals: meta.decimals,
   };
   cache.set(cacheKey, res, OHLC_FALLBACK_TTL_MS);
   return res;

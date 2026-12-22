@@ -22,7 +22,7 @@ interface ChartLegendProps {
   symbol: string;
   interval: string;
   decimals: number;
-  status: "live" | "mock" | null;
+  status: "live" | "mock" | "unavailable" | null;
   loading: boolean;
   bar: OhlcBar | null;
   prevClose: number | null;
@@ -39,7 +39,11 @@ export function ChartLegend({ symbol, interval, decimals, status, loading, bar, 
         <span className="num font-semibold text-fg">{symbol}</span>
         <span className="text-subtle">·</span>
         <span className="num text-muted">{interval}</span>
-        {status && <Badge tone={status === "live" ? "up" : "neutral"}>{status === "live" ? "LIVE" : "MOCK"}</Badge>}
+        {status && (
+          <Badge tone={status === "live" ? "up" : status === "unavailable" ? "down" : "neutral"}>
+            {status === "live" ? "LIVE" : status === "unavailable" ? "NO DATA" : "MOCK"}
+          </Badge>
+        )}
         {loading && <span className="text-subtle">memuat…</span>}
       </div>
       {bar ? (

@@ -3,7 +3,24 @@ import type { AssetMeta, LiveQuote, MarketScopeId, QuotesResponse } from "@/data
 import { DEFAULT_TIMEOUT_MS, timeoutController, type FetchLike } from "./http";
 import { fetchBinanceQuotes } from "./providers/binance";
 import { YAHOO_BATCH_TIMEOUT_MS, fetchYahooQuotes } from "./providers/yahoo";
+import { resolveAssetMeta } from "./symbols";
 import { TTLCache } from "./ttlCache";
+
+/** Batas ticker tambahan (favorit/aktif di luar registry) per request quotes. */
+export const MAX_EXTRA_KEYS = 30;
+
+/** Parse `extra=IDX:BREN,US:PLTR` → metadata valid (registry atau dinamis), tanpa duplikat. */
+export function parseExtraKeys(raw: string | null | undefined): AssetMeta[] {
+  if (!raw) return [];
+  const out = new Map<string, AssetMeta>();
+  for (const part of raw.split(",").slice(0, MAX_EXTRA_KEYS)) {
+    const i = part.indexOf(":");
+    if (i <= 0) continue;
+    const meta = resolveAssetMeta(part.slice(0, i), part.slice(i + 1));
+    if (meta) out.set(assetKey(meta.market, meta.symbol), meta);
+  }
+  return [...out.values()];
+}
 
 export const QUOTE_TTL_MS = 25_000;
 /** Jeda sebelum mencoba lagi provider yang baru saja gagal total. */
@@ -67,7 +84,7 @@ async function loadFromProviders(missing: AssetMeta[], deps: Required<QuoteServi
  * Quote untuk satu scope. Tidak pernah melempar error:
  * simbol yang gagal / tanpa mapping memakai FALLBACK_QUOTES.
  */
-export async function getQuotes(scope: MarketScopeId, depsIn: QuoteServiceDeps = {}): Promise<QuotesResponse> {
+export async function getQuotes(scope: MarketScopeId, depsIn: QuoteServiceDeps = {}, extra: AssetMeta[] = []): Promise<QuotesResponse> {
   const deps: Required<QuoteServiceDeps> = {
     fetchImpl: depsIn.fetchImpl ?? ((input, init) => fetch(input, init)),
     now: depsIn.now ?? Date.now,
@@ -78,10 +95,13 @@ export async function getQuotes(scope: MarketScopeId, depsIn: QuoteServiceDeps =
   };
 
   const metas = getMetasForScope(scope);
+  const inScope = new Set(metas.map((m) => assetKey(m.market, m.symbol)));
+  // Ticker tambahan: registry di luar scope, atau ticker dinamis (tanpa harga cadangan).
+  const extras = extra.filter((m) => m.providerSymbol && !inScope.has(assetKey(m.market, m.symbol)));
   const quotes: Record<string, LiveQuote> = {};
   const missing: AssetMeta[] = [];
 
-  for (const m of metas) {
+  for (const m of [...metas, ...extras]) {
     if (!m.providerSymbol) continue;
     const key = assetKey(m.market, m.symbol);
     const hit = deps.cache.get(key);
@@ -103,9 +123,10 @@ export async function getQuotes(scope: MarketScopeId, depsIn: QuoteServiceDeps =
   }
 
   const fallbackKeys: string[] = [];
-  for (const m of metas) {
+  for (const m of [...metas, ...extras]) {
     const key = assetKey(m.market, m.symbol);
-    if (!quotes[key]) {
+    // Ticker dinamis yang gagal tidak diberi harga karangan.
+    if (!quotes[key] && FALLBACK_QUOTES[key]) {
       quotes[key] = FALLBACK_QUOTES[key];
       fallbackKeys.push(key);
     }

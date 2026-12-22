@@ -45,8 +45,34 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
   const q = quant.data && quant.data.key === activeKey ? quant.data : null;
   const profile = q?.profile ?? getQuantProfile(activeKey, asset?.last);
 
-  if (!asset || !profile) {
+  if (!asset) {
     return <div className="p-4 text-xs text-muted">Pilih simbol dari watchlist atau pencarian.</div>;
+  }
+  if (!profile) {
+    // Ticker dinamis: belum ada profil cadangan, tunggu Quant Engine.
+    return (
+      <div className="space-y-2 p-4 text-xs" data-testid="quant-pending">
+        <div className="flex items-center gap-2">
+          <span className="num text-lg font-bold text-fg">{asset.symbol}</span>
+          <Badge tone="accent">{MARKET_META[asset.market].badge}</Badge>
+          {asset.dynamic && <Badge>EXT</Badge>}
+        </div>
+        <p className="truncate text-muted">{asset.name}</p>
+        {asset.last > 0 && <p className="num text-base text-fg">{formatPrice(asset, asset.last)}</p>}
+        <p className="text-muted">
+          {quant.loading
+            ? "Menghitung Quant Engine dari OHLC harian…"
+            : "Quant Engine belum tersedia: histori harga belum cukup (min. 30 bar harian) atau provider tidak merespons."}
+        </p>
+        <button
+          type="button"
+          onClick={() => onOpenChart(asset)}
+          className="flex h-7 items-center gap-1 rounded-md border border-line-strong px-2 text-xs font-medium text-fg hover:border-accent hover:text-accent"
+        >
+          <ArrowUpRight className="h-3.5 w-3.5" /> Chart
+        </button>
+      </div>
+    );
   }
 
   const fav = favorites.includes(activeKey);

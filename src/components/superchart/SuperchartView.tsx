@@ -13,7 +13,9 @@ import { formatPct } from "@/lib/format";
 import { INDICATOR_MAP } from "@/lib/ta/catalog";
 import { INTERVAL_DEFAULT_RANGE, applyIntervalChange, applyRangePreset, isIntraday } from "@/lib/superchart/rangeInterval";
 import { compareColor, useChartStore } from "@/store/useChartStore";
-import { ChartCanvas, type CompareSeriesInput } from "./ChartCanvas";
+import type { BacktestResult } from "@/lib/backtest/types";
+import { BacktestPanel } from "./BacktestPanel";
+import { ChartCanvas, type CompareSeriesInput, type TradeMarker } from "./ChartCanvas";
 import { ChartFooter } from "./ChartFooter";
 import { ChartLegend, type LegendChip } from "./ChartLegend";
 import { ChartToolbar, type ChartStyle } from "./ChartToolbar";
@@ -37,6 +39,9 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
   const [indicatorsOpen, setIndicatorsOpen] = useState(false);
+  const [backtestOpen, setBacktestOpen] = useState(false);
+  const [backtest, setBacktest] = useState<BacktestResult | null>(null);
+  const [markersOn, setMarkersOn] = useState(true);
 
   const chart = useChartStore();
   const toggles = { cone: chart.coneEnabled, autoSetup: chart.autoSetupEnabled };
@@ -47,7 +52,8 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
   const compareData = useOhlcMulti(compareKeys, interval, range);
 
   const bars = main.data && main.data.key === key ? main.data.bars : [];
-  const decimals = asset?.decimals ?? 2;
+  // Ticker dinamis (mis. crypto) memakai desimal adaptif dari respons OHLC.
+  const decimals = asset && !asset.dynamic ? asset.decimals : (main.data?.key === key ? main.data.decimals : undefined) ?? asset?.decimals ?? 2;
   const idx = hoverIndex !== null && hoverIndex >= 0 && hoverIndex < bars.length ? hoverIndex : bars.length - 1;
   const bar = bars[idx] ?? null;
   const prevClose = idx > 0 ? bars[idx - 1].close : null;
@@ -56,7 +62,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
     () =>
       chart.compare.map((c, i) => ({
         key: c.key,
-        label: REGISTRY_MAP[c.key]?.symbol ?? c.key,
+        label: REGISTRY_MAP[c.key]?.symbol ?? c.key.split(":")[1] ?? c.key,
         color: compareColor(i),
         hidden: c.hidden,
         bars: compareData[c.key]?.bars ?? [],
@@ -123,6 +129,15 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
 
   const percentMode = chart.compare.some((c) => !c.hidden);
 
+  // Marker BUY di candle entry, SELL di candle exit (dengan alasan keluar).
+  const markers = useMemo<TradeMarker[] | null>(() => {
+    if (!backtestOpen || !markersOn || !backtest) return null;
+    return backtest.trades.flatMap((t) => [
+      { time: t.entryTime, side: "BUY" as const, text: "BUY" },
+      { time: t.exitTime, side: "SELL" as const, text: `SELL ${t.exitReason}` },
+    ]);
+  }, [backtestOpen, markersOn, backtest]);
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ChartToolbar
@@ -143,6 +158,8 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
         }}
         onChartStyleChange={setChartStyle}
         onToggle={(k) => chart.toggleFeature(k)}
+        backtestOpen={backtestOpen}
+        onToggleBacktest={() => setBacktestOpen((o) => !o)}
       />
       <div className="flex min-h-0 flex-1">
         <DrawingToolbar assetKey={key} />
@@ -160,6 +177,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           resetToken={resetToken}
           autoSetup={autoSetup}
           cone={cone?.points ?? null}
+          markers={markers}
           onHoverIndex={setHoverIndex}
         >
           {(engine, chartBars) => (
@@ -179,6 +197,20 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           )}
         </ChartCanvas>
       </div>
+      {backtestOpen && (
+        <BacktestPanel
+          bars={bars}
+          market={market}
+          decimals={decimals}
+          currency={asset?.currency ?? ""}
+          dataKey={`${key}|${interval}|${range}`}
+          result={backtest}
+          onResult={setBacktest}
+          markersOn={markersOn}
+          onToggleMarkers={() => setMarkersOn((m) => !m)}
+          onClose={() => setBacktestOpen(false)}
+        />
+      )}
       <ChartFooter
         range={range}
         scale={{ log: chart.logScale, auto: chart.autoScale }}

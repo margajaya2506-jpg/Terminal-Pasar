@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
 
   const body = await getOhlc({ market, symbol, interval, range });
   if (!body) {
-    return NextResponse.json({ error: `Simbol ${market}:${symbol} tidak terdaftar.` }, { status: 404 });
+    return NextResponse.json({ error: "Simbol tidak dikenal atau formatnya tidak valid." }, { status: 404 });
   }
   return NextResponse.json(body, { headers: { "cache-control": "no-store" } });
 }

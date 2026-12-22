@@ -10,6 +10,7 @@ import {
   type WatchlistTab,
 } from "@/data/mockMarketData";
 import { useAssetMap } from "@/hooks/useMarketData";
+import { REGISTRY_MAP } from "@/data/assetRegistry";
 import { PriceCell } from "./PriceCell";
 import { cn } from "@/lib/cn";
 import { formatChange, formatPct, formatPrice, trendClass } from "@/lib/format";
@@ -39,7 +40,10 @@ export function Watchlist({ onSelect }: { onSelect: (asset: Asset) => void }) {
 
   const groups = useMemo(() => {
     const q = filter.trim().toUpperCase();
-    return WATCHLIST_GROUPS.map((g) => {
+    // Ticker dinamis (dari pencarian) yang difavoritkan tampil di grup sendiri.
+    const custom = favorites.filter((k) => !REGISTRY_MAP[k] && assetMap[k]);
+    const allGroups = custom.length ? [{ id: "custom", title: "★ SIMBOL TAMBAHAN", markets: [], assetKeys: custom }, ...WATCHLIST_GROUPS] : WATCHLIST_GROUPS;
+    return allGroups.map((g) => {
       let assets = g.assetKeys.map((k) => assetMap[k]).filter(Boolean);
       if (q) assets = assets.filter((a) => a.symbol.includes(q) || a.name.toUpperCase().includes(q));
       switch (tab) {
@@ -173,7 +177,7 @@ export function Watchlist({ onSelect }: { onSelect: (asset: Asset) => void }) {
                           <span className="h-1 w-1 shrink-0 rounded-full bg-subtle" title="Data cadangan (bukan live)" />
                         )}
                       </span>
-                      <PriceCell assetKey={key} text={formatPrice(a, a.last)} />
+                      <PriceCell assetKey={key} text={a.last > 0 ? formatPrice(a, a.last) : "—"} />
                       <span className={cn("num text-right", trendClass(a.change))}>{formatChange(a, a.change)}</span>
                       <span className={cn("num text-right", trendClass(a.changePct))}>{formatPct(a.changePct)}</span>
                     </div>

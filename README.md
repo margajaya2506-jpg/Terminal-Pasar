@@ -51,6 +51,9 @@ Salin `.env.example` ke `.env.local`.
 - **Fase 6 · Macro & final:** Global Government Bond Yields (overlay 12 negara), Global Economy per benua,
   peta inflasi dunia offline, Earnings & IPO Calendar, Economic Calendar + Consensus Accuracy, Terminal Footer,
   dan auth profil lokal (siap Google OAuth). Tidak ada lagi seksi placeholder di halaman Markets.
+- **Fase 7 · Universal search & backtester:** cari ticker apa pun (IDX, US, crypto, indeks, FX, komoditas) di luar
+  registry, buka di Supercharts / simpan ke ★ Fav, dan Strategy Backtester (4 strategi) dengan KPI, equity curve,
+  trade log, serta marker BUY/SELL di chart.
 
 ## Arsitektur
 
@@ -104,14 +107,15 @@ Saat simbol dipilih di Markets, `m` dan `s` ikut ditulis ke URL supaya link bisa
 
 ## Shortcut
 
-- `Ctrl+K` / `⌘K`: Command Palette · `]`: buka/tutup sidebar watchlist
+- `Ctrl+K` / `⌘K`: Command Palette (ketik ≥ 2 huruf untuk mencari semua ticker; Enter membuka di Supercharts) · `]`: buka/tutup sidebar watchlist
 - Drawing: `Esc` kembali ke Crosshair · `Delete` hapus terpilih · `Ctrl+Z` undo · `Ctrl+Y` / `Ctrl+Shift+Z` redo
 
 ## Endpoint API
 
 | Endpoint | Cache server | Isi |
 | --- | --- | --- |
-| `GET /api/market/quotes?scope=ALL` | 25 dtk/simbol | Quote live + fallback per simbol |
+| `GET /api/market/quotes?scope=ALL&extra=US:PLTR` | 25 dtk/simbol | Quote live + fallback per simbol (+ maks. 30 ticker dinamis) |
+| `GET /api/market/search?q=pltr&category=ALL` | 5 mnt (gagal provider 30 dtk) | Pencarian registry + Yahoo + Binance |
 | `GET /api/market/ohlc?m=IDX&s=BBCA&iv=1D&range=6M` | 45 dtk (fallback 15 dtk) | Bar OHLCV |
 | `GET /api/market/quant?m=IDX&s=BBCA` | 5 mnt | Quant Engine dari OHLC harian 1Y |
 | `GET /api/market/macro` | 15 mnt (cadangan 2 mnt) | Bond yields, ekonomi global, earnings, IPO, kalender ekonomi |
@@ -123,6 +127,30 @@ Crypto dari Binance `/api/v3/ticker/24hr` (satu request); lainnya Yahoo Finance 
 batch 12 detik). Provider yang gagal total diistirahatkan 15 detik; simbol yang gagal memakai `FALLBACK_QUOTES`.
 Respons `{ status: "live" | "partial" | "mock", updatedAt, scope, sources, fallbackKeys, quotes }`. Enam aset tanpa
 sumber publik gratis (`COAL`, `CPO`, `NICKEL`, `ID10Y`, `JP10Y`, `DE10Y`) selalu memakai fallback.
+
+Parameter `extra` berisi key ticker dinamis (favorit atau simbol aktif di luar registry). Ticker dinamis tidak
+pernah diberi harga karangan: bila provider gagal, quote-nya tidak ada dan UI menampilkan "—".
+
+### `/api/market/search`
+
+`category`: `ALL | IDX | US | CRYPTO | MACRO` (MACRO = indeks, FX, obligasi, komoditas); kategori lain → 400.
+Urutan sumber: registry lokal dulu, lalu Yahoo autocomplete (`v1/finance/search`, timeout 5 detik; untuk kategori IDX
+ditambah query `<q>.JK`) dan daftar pair Binance (`exchangeInfo?permissions=SPOT`, hanya TRADING + quote USDT, cache 6 jam).
+Hasil di-dedupe per `MARKET:SYMBOL` (registry menang), difilter kategori, maks. 25. Pemetaan Yahoo: `.JK` → IDX,
+`^…`/INDEX → INDEX, `=X`/CURRENCY → FX, `=F`/FUTURE → COMMODITIES, EQUITY/ETF di bursa AS → US, sisanya dibuang.
+Provider gagal tidak pernah membuat 500: respons tetap berisi hasil registry, dengan `providers.yahoo/binance = "error"`.
+
+Respons `{ query, category, results: [AssetMeta + { key, source: "registry" | "yahoo" | "binance" }], providers, updatedAt }`.
+
+### Ticker dinamis (`src/lib/market/symbols.ts`)
+
+`resolveAssetMeta(market, symbol)` mencari di registry dulu, lalu membuat metadata dinamis dengan validasi regex:
+IDX 4 huruf → `XXXX.JK`, 0 desimal, IDR; US `PLTR`/`BRK-B` → Yahoo, 2 desimal, USD; crypto → Binance dengan
+normalisasi USDT (`PEPE` → `PEPEUSDT`) dan desimal adaptif dari harga; indeks `^FTSE`, FX `EURUSD` (→ `EURUSD=X`),
+komoditas `GC=F` → Yahoo langsung. Format lain → 404. Endpoint ohlc/quant memakai resolver yang sama; ticker dinamis
+tanpa data provider mendapat `status: "unavailable"` (badge NO DATA) dan quant butuh ≥ 30 bar harian.
+Metadata ticker dinamis yang dibuka atau difavoritkan disimpan di `useTerminalStore.dynamicAssets` (localStorage,
+maks. 60, favorit & simbol aktif tidak pernah dibuang) dan muncul di grup watchlist **★ SIMBOL TAMBAHAN**.
 
 ### `/api/market/ohlc`
 
@@ -147,6 +175,22 @@ Semua perhitungan di `src/lib/quant/`:
 
 Respons `{ key, status, source: "engine" | "fallback", updatedAt, historyBars, profile, cone, cone20Pct, microstructure, atr, diagnostics }`.
 Panel detail aset dan Supercharts memakai endpoint ini; daftar (screener, setup cards, tab Q4, movers) masih profil contoh.
+
+### Strategy Backtester (`src/lib/backtest/`, client-side)
+
+Tombol **Backtest** di toolbar Supercharts membuka panel di bawah chart. Backtest berjalan di browser atas bar yang
+sedang tampil di chart (minimal 60 bar), long-only, satu posisi sekaligus.
+
+- **Strategi:** EMA Cross 9/21; RSI Reversion (masuk saat RSI14 naik melewati 30, keluar saat RSI > 65);
+  Breakout 20 (Donchian 20 masuk / 10 keluar); Triple Barrier (TP +2,5×ATR, SL −1,25×ATR, batas waktu 20 bar,
+  masuk saat close > EMA20 > SMA50, RSI > 50, histogram MACD > 0).
+- **Tanpa look-ahead:** sinyal di close bar i, eksekusi di open bar i+1. Gap melewati SL/TP keluar di open.
+  SL dan TP tersentuh di candle yang sama → dihitung SL. Posisi terbuka ditutup di close terakhir (alasan END).
+- **Default:** modal IDX Rp100.000.000, US/crypto 10.000; mode Risk 2% per trade (atau alokasi % ekuitas);
+  biaya IDX beli 0,15% / jual 0,25%, lainnya 0,10% / 0,10%; SL/TP % opsional. Mode Risk memasang stop proteksi
+  2×ATR bila SL kosong. Lot IDX 100 lembar (dibulatkan ke bawah), US 1 lembar, crypto 0,0001.
+- **KPI:** Win/Loss, Win Rate, Profit Factor (∞ bila tanpa loss), Net Profit nominal & %, Max Drawdown, Expectancy;
+  tab Equity Curve dan Trade Log; tombol Toggle Markers menampilkan marker BUY/SELL lewat `createSeriesMarkers`.
 
 ### `/api/market/macro`
 
@@ -206,4 +250,6 @@ Bila sumber tidak dapat dijangkau, aplikasi memakai data cadangan dan menandainy
 `npm test` menjalankan Vitest untuk modul murni: provider & cache pasar, screener/movers, indikator TA,
 range ↔ interval, drawing, Quant Engine (scoring, pola, triple-barrier, cone, service), macro (filter wilayah/tenor
 Bond Yields, KPI Consensus Accuracy, skala warna inflasi, geometri peta, dataset & adapter), dan auth store
-(sign in, sign out, favorit per akun, persistensi).
+(sign in, sign out, favorit per akun, persistensi), pencarian universal (filter kategori, dedupe, pemetaan `.JK` → IDX,
+fallback saat provider gagal), resolver ticker dinamis di ohlc/quant, serta Strategy Backtester (4 strategi, biaya
+beli/jual, lot 100 IDX, SL menang bila SL & TP di candle yang sama, KPI dan equity curve).

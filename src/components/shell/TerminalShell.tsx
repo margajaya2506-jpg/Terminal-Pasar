@@ -9,7 +9,7 @@ import { SignInModal } from "@/components/modals/SignInModal";
 import { RightSidebar } from "@/components/sidebar/RightSidebar";
 import { SidebarRail } from "@/components/sidebar/SidebarRail";
 import { SuperchartView } from "@/components/superchart/SuperchartView";
-import { getAssetMeta } from "@/data/assetRegistry";
+import { resolveAssetMeta } from "@/lib/market/symbols";
 import { assetKey, type Asset, type MarketCode } from "@/data/mockMarketData";
 import { useAsset } from "@/hooks/useMarketData";
 import { useMarketPolling } from "@/hooks/useMarketPolling";
@@ -25,6 +25,7 @@ export function TerminalShell() {
   const searchParams = useSearchParams();
   const { route, activeKey, goHome, goMarkets, goSuperchart, selectAsset, setInterval, replace } = useTerminalRoute();
   const setActive = useTerminalStore((s) => s.setActive);
+  const rememberAsset = useTerminalStore((s) => s.rememberAsset);
   const setSidebarOpen = useTerminalStore((s) => s.setSidebarOpen);
   const openSearch = useTerminalStore((s) => s.openSearch);
 
@@ -42,10 +43,14 @@ export function TerminalShell() {
   }, []);
 
   // URL → store: deep link `m` & `s` menentukan simbol aktif.
+  // Ticker di luar registry (deep link) divalidasi formatnya lalu disimpan sebagai aset dinamis.
   useEffect(() => {
-    const meta = getAssetMeta(route.market, route.symbol);
-    if (meta) setActive(assetKey(meta.market, meta.symbol));
-  }, [route.market, route.symbol, setActive]);
+    const meta = resolveAssetMeta(route.market, route.symbol);
+    if (!meta) return;
+    const key = assetKey(meta.market, meta.symbol);
+    if (meta.dynamic && !useTerminalStore.getState().dynamicAssets[key]) rememberAsset(meta);
+    setActive(key);
+  }, [route.market, route.symbol, setActive, rememberAsset]);
 
   // Lengkapi URL Superchart yang belum punya m/s/iv.
   useEffect(() => {
@@ -57,8 +62,9 @@ export function TerminalShell() {
 
   const handleSelect = (asset: Asset) => selectAsset(asset);
 
+  // Pilihan dari Command Palette langsung dibuka di Supercharts.
   const handleSearchSelect = (asset: Asset) => {
-    selectAsset(asset);
+    goSuperchart({ market: asset.market, symbol: asset.symbol });
     setSidebarOpen(true);
   };
 

@@ -46,6 +46,8 @@ export interface AssetMeta {
    * `null` = belum ada sumber publik gratis yang andal; aset ini selalu memakai fallback.
    */
   providerSymbol: string | null;
+  /** `true` untuk ticker dari pencarian on-demand (di luar registry bawaan). */
+  dynamic?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -100,10 +102,13 @@ export interface OhlcResponse {
   range: OhlcRange;
   /** Rentang yang benar-benar dipakai provider (bisa dipersempit untuk intraday). */
   effectiveRange: OhlcRange;
-  status: "live" | "mock";
+  /** `unavailable` = ticker dinamis yang provider-nya gagal; tidak ada harga karangan untuk ticker di luar registry. */
+  status: "live" | "mock" | "unavailable";
   source: QuoteSource;
   updatedAt: string;
   bars: OhlcBar[];
+  /** Desimal harga (diisi untuk ticker dinamis, mis. crypto adaptif). */
+  decimals?: number;
 }
 
 /** Aset siap tampil = metadata + quote terbaru. */

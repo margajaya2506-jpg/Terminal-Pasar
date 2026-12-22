@@ -48,7 +48,7 @@ describe("quantService", () => {
   });
 
   it("histori cukup → engine, status mengikuti OHLC", () => {
-    const r = buildQuantResponse(ohlc(250), 0, 0);
+    const r = buildQuantResponse(ohlc(250), 0, 0)!;
     expect(r).toMatchObject({ key: "IDX:BBCA", status: "live", source: "engine", historyBars: 250 });
     expect(r.cone).toHaveLength(20);
     expect(r.cone20Pct.up1s).toBeGreaterThan(0);
@@ -56,7 +56,7 @@ describe("quantService", () => {
   });
 
   it("histori < 30 bar → profil cadangan berstatus mock", () => {
-    const r = buildQuantResponse(ohlc(12), 0, 0);
+    const r = buildQuantResponse(ohlc(12), 0, 0)!;
     expect(r).toMatchObject({ status: "mock", source: "fallback", historyBars: 12, cone: [] });
     expect(r.profile.assetKey).toBe("IDX:BBCA");
   });
