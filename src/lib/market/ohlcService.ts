@@ -3,6 +3,7 @@ import type { ChartInterval, OhlcBar, OhlcRange, OhlcResponse } from "@/data/typ
 import { generateFallbackOhlc } from "./fallbackOhlc";
 import { DEFAULT_TIMEOUT_MS, timeoutController, type FetchLike } from "./http";
 import {
+  BINANCE_HISTORY_LIMIT,
   BINANCE_INTERVAL,
   INTERVAL_SECONDS,
   YAHOO_INTERVAL,
@@ -18,6 +19,7 @@ import { TTLCache } from "./ttlCache";
 
 export const OHLC_TTL_MS = 45_000;
 export const OHLC_FALLBACK_TTL_MS = 15_000;
+export const OHLC_HISTORY_TTL_MS = 10 * 60_000;
 
 export interface OhlcServiceDeps {
   fetchImpl?: FetchLike;
@@ -34,6 +36,11 @@ export interface OhlcRequest {
   symbol: string;
   interval: ChartInterval;
   range: OhlcRange;
+  /**
+   * Opsional, khusus Binance: ambil batch candle dengan open time ≤ `endTime` (Unix detik) untuk memuat histori lama.
+   * Provider lain → respons kosong `hasMoreHistory: false` (histori Yahoo diperpanjang lewat `range`).
+   */
+  endTime?: number;
 }
 
 /**
@@ -48,12 +55,14 @@ export async function getOhlc(req: OhlcRequest, depsIn: OhlcServiceDeps = {}): P
   const now = depsIn.now ?? Date.now;
   const cache = depsIn.cache ?? sharedCache;
   const key = assetKey(meta.market, meta.symbol);
-  const cacheKey = `${key}|${req.interval}|${req.range}`;
+  const cacheKey = `${key}|${req.interval}|${req.range}${req.endTime !== undefined ? `|end:${req.endTime}` : ""}`;
 
   const cached = cache.get(cacheKey);
   if (cached) return cached;
 
   const base = { key, market: meta.market, symbol: meta.symbol, interval: req.interval, range: req.range };
+
+  if (req.endTime !== undefined) return getOlderBatch(req, req.endTime, meta, { fetchImpl, now, cache, cacheKey, timeoutMs: depsIn.timeoutMs }, base);
 
   if (meta.providerSymbol) {
     const t = timeoutController(depsIn.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -128,4 +137,56 @@ export async function getOhlc(req: OhlcRequest, depsIn: OhlcServiceDeps = {}): P
   };
   cache.set(cacheKey, res, OHLC_FALLBACK_TTL_MS);
   return res;
+}
+
+type ResolvedMeta = NonNullable<ReturnType<typeof resolveAssetMeta>>;
+
+/**
+ * Batch histori lama (Binance `endTime`). Tidak pernah memakai data cadangan: bila gagal atau provider bukan
+ * Binance, respons berisi `bars: []` sehingga chart tidak pernah ditempeli candle karangan.
+ */
+async function getOlderBatch(
+  req: OhlcRequest,
+  endTime: number,
+  meta: ResolvedMeta,
+  deps: { fetchImpl: FetchLike; now: () => number; cache: TTLCache<OhlcResponse>; cacheKey: string; timeoutMs?: number },
+  base: Pick<OhlcResponse, "key" | "market" | "symbol" | "interval" | "range">,
+): Promise<OhlcResponse> {
+  const empty = (status: OhlcResponse["status"], hasMoreHistory: boolean): OhlcResponse => ({
+    ...base,
+    effectiveRange: req.range,
+    status,
+    source: meta.provider === "binance" ? "binance" : meta.provider,
+    updatedAt: new Date(deps.now()).toISOString(),
+    bars: [],
+    decimals: meta.decimals,
+    endTime,
+    hasMoreHistory,
+  });
+  if (meta.provider !== "binance" || !meta.providerSymbol) return empty("unavailable", false);
+
+  const t = timeoutController(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  try {
+    const raw = await fetchBinanceKlines(meta.providerSymbol, BINANCE_INTERVAL[req.interval], BINANCE_HISTORY_LIMIT, {
+      fetchImpl: deps.fetchImpl,
+      signal: t.signal,
+      endTimeMs: endTime * 1000,
+    });
+    const bars = raw.filter((b) => b.time <= endTime);
+    const res: OhlcResponse = {
+      ...empty("live", raw.length >= BINANCE_HISTORY_LIMIT),
+      bars,
+      decimals: meta.dynamic && bars.length > 0 ? decimalsForPrice(bars[bars.length - 1].close) : meta.decimals,
+    };
+    // Histori lama tidak berubah lagi: aman di-cache lebih lama.
+    deps.cache.set(deps.cacheKey, res, OHLC_HISTORY_TTL_MS);
+    return res;
+  } catch {
+    // Gagal sementara: jangan di-cache lama, dan jangan tandai histori habis.
+    const res = empty("unavailable", true);
+    deps.cache.set(deps.cacheKey, res, OHLC_FALLBACK_TTL_MS);
+    return res;
+  } finally {
+    t.done();
+  }
 }

@@ -176,3 +176,28 @@ export function computeStats(trades: readonly BacktestTrade[], curve: readonly E
     finalEquity: r2(finalEquity),
   };
 }
+
+export interface StrategyComparisonRow {
+  strategyId: StrategyId;
+  name: string;
+  result: BacktestResult;
+}
+
+/**
+ * Jalankan keempat strategi dengan modal, sizing, fee, SL/TP, dan lot yang sama (`baseConfig`),
+ * urut `netProfitPct` tertinggi (seri → profit factor, lalu drawdown lebih dangkal).
+ */
+export function compareAllStrategies(bars: readonly OhlcBar[], baseConfig: BacktestConfig): StrategyComparisonRow[] {
+  const ids = Object.keys(STRATEGIES) as StrategyId[];
+  return ids
+    .map((id) => ({ strategyId: id, name: STRATEGIES[id].label, result: runBacktest(bars, { ...baseConfig, strategyId: id }) }))
+    .sort((a, b) => {
+      const sa = a.result.stats;
+      const sb = b.result.stats;
+      if (sb.netProfitPct !== sa.netProfitPct) return sb.netProfitPct - sa.netProfitPct;
+      const pa = sa.profitFactor ?? (sa.wins > 0 ? Infinity : 0);
+      const pb = sb.profitFactor ?? (sb.wins > 0 ? Infinity : 0);
+      if (pb !== pa) return pb > pa ? 1 : -1;
+      return sb.maxDrawdownPct - sa.maxDrawdownPct;
+    });
+}

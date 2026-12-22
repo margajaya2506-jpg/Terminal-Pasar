@@ -2,7 +2,8 @@
 
 export type StrategyId = "EMA_CROSS" | "RSI_REVERSION" | "BREAKOUT_20" | "TRIPLE_BARRIER";
 export type SizingMode = "risk" | "equity";
-export type ExitReason = "TP" | "SL" | "SIGNAL" | "TIME" | "END";
+/** `MANUAL` = ditutup manual di Bar Replay (paper trading). */
+export type ExitReason = "TP" | "SL" | "SIGNAL" | "TIME" | "END" | "MANUAL";
 
 export interface BacktestConfig {
   strategyId: StrategyId;

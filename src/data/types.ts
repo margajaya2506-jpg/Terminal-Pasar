@@ -109,6 +109,10 @@ export interface OhlcResponse {
   bars: OhlcBar[];
   /** Desimal harga (diisi untuk ticker dinamis, mis. crypto adaptif). */
   decimals?: number;
+  /** Diisi untuk batch histori lama Binance: batas atas (Unix detik) yang diminta. */
+  endTime?: number;
+  /** Batch histori lama: `false` bila sudah mencapai awal histori provider (batch tidak penuh). */
+  hasMoreHistory?: boolean;
 }
 
 /** Aset siap tampil = metadata + quote terbaru. */

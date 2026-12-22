@@ -5,7 +5,7 @@ import { getOhlc } from "@/lib/market/ohlcService";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/** GET /api/market/ohlc?m=IDX&s=BBCA&iv=1D&range=6M */
+/** GET /api/market/ohlc?m=IDX&s=BBCA&iv=1D&range=6M[&endTime=<unix detik, khusus Binance>] */
 export async function GET(req: NextRequest) {
   const p = req.nextUrl.searchParams;
   const market = p.get("m");
@@ -23,7 +23,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: `range tidak dikenal. Pilihan: ${OHLC_RANGES.join(", ")}` }, { status: 400 });
   }
 
-  const body = await getOhlc({ market, symbol, interval, range });
+  const endRaw = p.get("endTime");
+  let endTime: number | undefined;
+  if (endRaw !== null) {
+    // Unix detik, bilangan bulat positif dan tidak di masa depan yang jauh.
+    if (!/^\d{1,12}$/.test(endRaw) || Number(endRaw) <= 0 || Number(endRaw) > Date.now() / 1000 + 86_400) {
+      return NextResponse.json({ error: "endTime harus Unix detik (bilangan bulat positif)." }, { status: 400 });
+    }
+    endTime = Number(endRaw);
+  }
+
+  const body = await getOhlc({ market, symbol, interval, range, endTime });
   if (!body) {
     return NextResponse.json({ error: "Simbol tidak dikenal atau formatnya tidak valid." }, { status: 404 });
   }

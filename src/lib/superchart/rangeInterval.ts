@@ -21,21 +21,24 @@ export const RANGE_DEFAULT_INTERVAL: Record<OhlcRange, ChartInterval> = {
   ALL: "1W",
 };
 
-/** Range wajar saat interval diganti dan range sekarang tidak cocok. */
+/**
+ * Range default per interval (dipakai saat chart dibuka & saat interval diganti dan range lama tidak cocok).
+ * Sengaja lebar supaya chart intraday langsung terisi penuh; histori lebih lama dimuat otomatis saat digeser ke kiri.
+ */
 export const INTERVAL_DEFAULT_RANGE: Record<ChartInterval, OhlcRange> = {
-  "1m": "1D",
-  "5m": "1D",
-  "15m": "5D",
+  "1m": "5D",
+  "5m": "1M",
+  "15m": "1M",
   "30m": "1M",
-  "1H": "1M",
-  "4H": "3M",
+  "1H": "6M",
+  "4H": "1Y",
   "1D": "1Y",
   "1W": "5Y",
 };
 
-/** Batas jumlah bar yang masih masuk akal untuk satu layar chart. */
+/** Batas jumlah bar yang masih masuk akal untuk satu chart (range lama dipertahankan bila masuk rentang ini). */
 export const MIN_BARS = 20;
-export const MAX_BARS = 2_000;
+export const MAX_BARS = 10_000;
 
 export function barCount(interval: ChartInterval, range: OhlcRange, nowMs = Date.now()) {
   return rangeSeconds(range, nowMs) / INTERVAL_SECONDS[interval];

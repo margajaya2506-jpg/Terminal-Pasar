@@ -41,6 +41,9 @@ export const BINANCE_INTERVAL: Record<ChartInterval, string> = {
 
 export const BINANCE_MAX_LIMIT = 1000;
 
+/** Jumlah candle per batch saat memuat histori lama Binance (`endTime`). */
+export const BINANCE_HISTORY_LIMIT = BINANCE_MAX_LIMIT;
+
 export function binanceLimit(interval: ChartInterval, range: OhlcRange, nowMs: number) {
   return Math.min(BINANCE_MAX_LIMIT, Math.max(1, Math.ceil(rangeSeconds(range, nowMs) / INTERVAL_SECONDS[interval])));
 }
@@ -57,6 +60,8 @@ export const YAHOO_RANGE: Record<OhlcRange, string> = {
 };
 
 const RANGE_ORDER: OhlcRange[] = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "5Y", "ALL"];
+/** Urutan naik range saat histori dimuat ke kiri (YTD dilewati karena panjangnya berubah sepanjang tahun). */
+export const HISTORY_RANGE_STEPS: OhlcRange[] = ["1D", "5D", "1M", "3M", "6M", "1Y", "5Y", "ALL"];
 
 /** Batas histori intraday Yahoo: 1m ≈ 7 hari, 5–30m ≈ 60 hari, 60m ≈ 730 hari. */
 const YAHOO_MAX_RANGE: Partial<Record<ChartInterval, OhlcRange>> = {
@@ -67,6 +72,22 @@ const YAHOO_MAX_RANGE: Partial<Record<ChartInterval, OhlcRange>> = {
   "1H": "1Y",
   "4H": "1Y",
 };
+
+/** Range terpanjang yang dilayani Yahoo untuk interval ini (`ALL` untuk 1D/1W). */
+export function yahooMaxRange(interval: ChartInterval): OhlcRange {
+  return YAHOO_MAX_RANGE[interval] ?? "ALL";
+}
+
+/**
+ * Range satu tingkat lebih panjang untuk auto-load histori Yahoo; `null` bila sudah mentok batas interval ini.
+ * YTD diperlakukan sebagai 6M (langkah berikutnya 1Y).
+ */
+export function nextHistoryRange(interval: ChartInterval, current: OhlcRange): OhlcRange | null {
+  const from = HISTORY_RANGE_STEPS.indexOf(current === "YTD" ? "6M" : current);
+  const max = HISTORY_RANGE_STEPS.indexOf(yahooMaxRange(interval));
+  const next = from + 1;
+  return next <= max && next < HISTORY_RANGE_STEPS.length ? HISTORY_RANGE_STEPS[next] : null;
+}
 
 export function clampYahooRange(interval: ChartInterval, range: OhlcRange): OhlcRange {
   const max = YAHOO_MAX_RANGE[interval];

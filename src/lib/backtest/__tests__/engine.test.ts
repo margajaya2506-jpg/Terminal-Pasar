@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { OhlcBar } from "@/data/types";
 import { atr, ema, rsi } from "@/lib/ta/indicators";
-import { PROTECTIVE_STOP_ATR, computeStats, defaultConfig, positionSize, roundDownToLot, runBacktest } from "../engine";
+import { PROTECTIVE_STOP_ATR, compareAllStrategies, computeStats, defaultConfig, positionSize, roundDownToLot, runBacktest } from "../engine";
 import { STRATEGIES, TB_MAX_BARS, TB_SL_ATR, TB_TP_ATR } from "../strategies";
 import type { BacktestConfig, BacktestTrade, EquityPoint, PreparedStrategy } from "../types";
 
@@ -249,5 +249,21 @@ describe("empat strategi", () => {
     expect(defaultConfig("IDX")).toMatchObject({ initialCapital: 100_000_000, buyFeePct: 0.15, sellFeePct: 0.25, lotSize: 100, riskPerTradePct: 2 });
     expect(defaultConfig("US")).toMatchObject({ initialCapital: 10_000, buyFeePct: 0.1, sellFeePct: 0.1, lotSize: 1 });
     expect(defaultConfig("CRYPTO")).toMatchObject({ initialCapital: 10_000, lotSize: 0.0001 });
+  });
+});
+
+describe("compareAllStrategies", () => {
+  it("menjalankan 4 strategi dengan modal/fee/risk yang sama, urut netProfitPct tertinggi", () => {
+    const closes = Array.from({ length: 260 }, (_, i) => 1_000 + 180 * Math.sin(i / 11) + i * 1.5);
+    const bars = fromCloses(closes, 8);
+    const base = { ...defaultConfig("IDX"), initialCapital: 50_000_000, riskPerTradePct: 1.5, stopLossPct: 4 };
+    const rows = compareAllStrategies(bars, base);
+    expect(rows.map((r) => r.strategyId).sort()).toEqual(["BREAKOUT_20", "EMA_CROSS", "RSI_REVERSION", "TRIPLE_BARRIER"]);
+    for (let i = 1; i < rows.length; i++) expect(rows[i - 1].result.stats.netProfitPct).toBeGreaterThanOrEqual(rows[i].result.stats.netProfitPct);
+    for (const r of rows) {
+      expect(r.result.config).toEqual({ ...base, strategyId: r.strategyId });
+      expect(r.result).toEqual(runBacktest(bars, { ...base, strategyId: r.strategyId }));
+      expect(r.name.length).toBeGreaterThan(3);
+    }
   });
 });

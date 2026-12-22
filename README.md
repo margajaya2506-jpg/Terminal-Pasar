@@ -54,6 +54,8 @@ Salin `.env.example` ke `.env.local`.
 - **Fase 7 · Universal search & backtester:** cari ticker apa pun (IDX, US, crypto, indeks, FX, komoditas) di luar
   registry, buka di Supercharts / simpan ke ★ Fav, dan Strategy Backtester (4 strategi) dengan KPI, equity curve,
   trade log, serta marker BUY/SELL di chart.
+- **Fase 8 · Histori, replay & stream:** range default lebih lebar dan histori lama dimuat otomatis saat chart digeser
+  ke kiri, Bar Replay + paper trading manual, candle crypto live lewat WebSocket Binance, dan Bandingkan Semua Strategi.
 
 ## Arsitektur
 
@@ -117,6 +119,7 @@ Saat simbol dipilih di Markets, `m` dan `s` ikut ditulis ke URL supaya link bisa
 | `GET /api/market/quotes?scope=ALL&extra=US:PLTR` | 25 dtk/simbol | Quote live + fallback per simbol (+ maks. 30 ticker dinamis) |
 | `GET /api/market/search?q=pltr&category=ALL` | 5 mnt (gagal provider 30 dtk) | Pencarian registry + Yahoo + Binance |
 | `GET /api/market/ohlc?m=IDX&s=BBCA&iv=1D&range=6M` | 45 dtk (fallback 15 dtk) | Bar OHLCV |
+| `GET /api/market/ohlc?m=CRYPTO&s=BTCUSDT&iv=1m&range=5D&endTime=…` | 10 mnt (gagal 15 dtk) | Batch histori lama Binance |
 | `GET /api/market/quant?m=IDX&s=BBCA` | 5 mnt | Quant Engine dari OHLC harian 1Y |
 | `GET /api/market/macro` | 15 mnt (cadangan 2 mnt) | Bond yields, ekonomi global, earnings, IPO, kalender ekonomi |
 | `GET /api/auth/config` | — | `{ local: true, google: boolean }` |
@@ -157,8 +160,30 @@ maks. 60, favorit & simbol aktif tidak pernah dibuang) dan muncul di grup watchl
 `range`: `1D 5D 1M 3M 6M YTD 1Y 5Y ALL`. Crypto → Binance klines; lainnya → Yahoo (4H = 60m diagregasi,
 range intraday dipersempit, lihat `effectiveRange`). Gagal → OHLC cadangan deterministik yang berakhir di harga terakhir.
 
-Supercharts memetakan range ke interval otomatis (1D→5m, 5D→15m, 1M→1H, 3M–1Y→1D, 5Y/All→1W) dan
-mempertahankan range saat interval diganti bila hasilnya 20–2.000 bar (`src/lib/superchart/rangeInterval.ts`).
+Supercharts memetakan range ke interval otomatis (1D→5m, 5D→15m, 1M→1H, 3M–1Y→1D, 5Y/All→1W). Range default per
+interval: 1m→5D, 5m/15m/30m→1M, 1H→6M, 4H→1Y, 1D→1Y, 1W→5Y. Saat interval diganti (dari toolbar maupun URL),
+range lama dipertahankan bila hasilnya 20–10.000 bar, selain itu memakai default (`src/lib/superchart/rangeInterval.ts`).
+Batas Yahoo per interval: 1m maks 5D, 5m/15m/30m maks 1M, 1H/4H maks 1Y, 1D/1W sampai All.
+
+`endTime` (Unix detik, opsional, khusus Binance) mengambil 1.000 candle dengan open time ≤ `endTime` lewat
+`/api/v3/klines?endTime=<ms>`. Respons menyertakan `endTime` dan `hasMoreHistory` (`false` bila batch tidak penuh =
+awal histori). Batch histori lama tidak pernah memakai data cadangan: provider gagal atau bukan Binance → `bars: []`.
+
+### Histori lama (auto-load ke kiri)
+
+Chart memantau `timeScale().subscribeVisibleLogicalRangeChange`. Saat `from < 5` (digeser mentok kiri) dan tidak sedang
+memuat: crypto Binance memuat batch `endTime = bar pertama − 1` (maks. 4 batch), digabung di depan dengan dedupe timestamp
+(`mergeOlderBars`); pasar lain menaikkan range Yahoo satu tingkat (1D → 5D → 1M → 3M → 6M → 1Y → 5Y → All) sampai batas
+interval. Posisi scroll/zoom tidak di-reset (fit hanya saat simbol/interval/range pilihan pengguna berubah). Legend
+menampilkan "memuat histori lama…" atau info batas, mis. "Batas histori 1m Yahoo" / "Awal histori Binance tercapai".
+
+### Stream candle live crypto (`src/hooks/useBinanceStream.ts`)
+
+Aset `CRYPTO` dengan data live Binance (dan Replay mati) membuka WebSocket browser ke
+`wss://data-stream.binance.vision/ws/<symbol>@kline_<interval>`. Tiap pesan memperbarui candle terakhir lewat
+`series.update()` (atau menambah candle baru) tanpa `fitContent`; badge **STREAM** tampil saat terhubung. Koneksi ditutup
+bersih saat simbol/interval berganti, Replay aktif, atau unmount. Bila diblokir/offline, hook mencoba ulang 3 kali
+(2, 5, 15 detik) lalu diam; chart tetap memakai data REST.
 
 ### `/api/market/quant`
 
@@ -191,6 +216,25 @@ sedang tampil di chart (minimal 60 bar), long-only, satu posisi sekaligus.
   2×ATR bila SL kosong. Lot IDX 100 lembar (dibulatkan ke bawah), US 1 lembar, crypto 0,0001.
 - **KPI:** Win/Loss, Win Rate, Profit Factor (∞ bila tanpa loss), Net Profit nominal & %, Max Drawdown, Expectancy;
   tab Equity Curve dan Trade Log; tombol Toggle Markers menampilkan marker BUY/SELL lewat `createSeriesMarkers`.
+
+### Bar Replay + paper trading (`src/lib/replay/engine.ts`, `ReplayPanel.tsx`)
+
+Tombol **Replay** di toolbar (menutup drawer Backtest; membuka Backtest menutup Replay). Chart hanya menampilkan
+`bars[0..replayIndex]`, mulai di 50% jumlah bar (bisa digeser lewat slider titik mulai sebelum trading dimulai).
+Kontrol: Reset, Play/Pause (1x = 700 ms, 2x = 350 ms, 5x = 140 ms per candle), Next +1 bar, Exit Replay. Order virtual:
+alokasi 25/50/100% kas, SL % dan TP % opsional, BUY (tanpa posisi) / SELL (posisi terbuka) di close bar yang sedang tampil.
+Saat maju satu candle, SL/TP dicek intrabar dengan aturan yang sama seperti backtester (gap → open; SL & TP di candle yang
+sama → SL). Fee & lot memakai default backtester (IDX 0,15%/0,25%, lot 100; lainnya 0,1%/0,1%), trade memakai tipe
+`BacktestTrade` dan KPI `computeStats`. Ringkasan: Ekuitas, Unrealized PnL, Realized PnL, Win/Loss, Win Rate, plus
+riwayat trade; marker BUY/SELL tampil di chart. Selama replay, stream, auto-load histori, dan Auto Setup (level Quant dari
+data terbaru) dimatikan agar tidak ada look-ahead.
+
+### Bandingkan Semua Strategi
+
+`compareAllStrategies(bars, baseConfig)` menjalankan EMA Cross, RSI Reversion, Breakout 20, dan Triple Barrier dengan
+modal, sizing, fee, SL/TP, dan lot yang sama, urut Net Profit % tertinggi. Tombol **Bandingkan Semua** di panel Backtest
+membuka tab **Perbandingan** (Strategi, Trade, W/L, Win Rate, Profit Factor, Net Profit %, Max DD %); klik baris memilih
+strategi itu dan menampilkan marker-nya di chart.
 
 ### `/api/market/macro`
 
@@ -252,4 +296,6 @@ range ↔ interval, drawing, Quant Engine (scoring, pola, triple-barrier, cone, 
 Bond Yields, KPI Consensus Accuracy, skala warna inflasi, geometri peta, dataset & adapter), dan auth store
 (sign in, sign out, favorit per akun, persistensi), pencarian universal (filter kategori, dedupe, pemetaan `.JK` → IDX,
 fallback saat provider gagal), resolver ticker dinamis di ohlc/quant, serta Strategy Backtester (4 strategi, biaya
-beli/jual, lot 100 IDX, SL menang bila SL & TP di candle yang sama, KPI dan equity curve).
+beli/jual, lot 100 IDX, SL menang bila SL & TP di candle yang sama, KPI dan equity curve). Fase 8 menambah test Bar Replay
+(BUY/SELL, lot 100, fee, SL/TP otomatis, rekap Win/Loss), `compareAllStrategies`, range default baru, batch `endTime`
+Binance + penggabungan tanpa duplikasi, dan parser stream kline.

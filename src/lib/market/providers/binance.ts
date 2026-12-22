@@ -82,8 +82,10 @@ export function normalizeBinanceKlines(rows: unknown): OhlcBar[] {
   return bars;
 }
 
-export function binanceKlinesUrl(symbol: string, interval: string, limit: number) {
+/** `endTimeMs` opsional: hanya candle dengan open time ≤ nilai ini (untuk memuat histori lama). */
+export function binanceKlinesUrl(symbol: string, interval: string, limit: number, endTimeMs?: number) {
   const p = new URLSearchParams({ symbol, interval, limit: String(limit) });
+  if (endTimeMs !== undefined) p.set("endTime", String(endTimeMs));
   return `${BINANCE_BASE_URL}/api/v3/klines?${p.toString()}`;
 }
 
@@ -91,8 +93,8 @@ export async function fetchBinanceKlines(
   symbol: string,
   interval: string,
   limit: number,
-  opts: { fetchImpl: FetchLike; signal: AbortSignal },
+  opts: { fetchImpl: FetchLike; signal: AbortSignal; endTimeMs?: number },
 ): Promise<OhlcBar[]> {
-  const rows = await getJson<unknown>(opts.fetchImpl, binanceKlinesUrl(symbol, interval, limit), opts.signal);
+  const rows = await getJson<unknown>(opts.fetchImpl, binanceKlinesUrl(symbol, interval, limit, opts.endTimeMs), opts.signal);
   return normalizeBinanceKlines(rows);
 }

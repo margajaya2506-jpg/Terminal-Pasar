@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, FlaskConical, Play, X } from "lucide-react";
+import { ChevronDown, ChevronUp, FlaskConical, Play, Rows3, X } from "lucide-react";
 import { LightweightChart } from "@/components/charts/LightweightChart";
 import { Badge } from "@/components/ui/Badge";
 import type { MarketCode, OhlcBar } from "@/data/types";
-import { defaultConfig, runBacktest } from "@/lib/backtest/engine";
+import { compareAllStrategies, defaultConfig, runBacktest, type StrategyComparisonRow } from "@/lib/backtest/engine";
 import { STRATEGY_LIST } from "@/lib/backtest/strategies";
 import type { BacktestConfig, BacktestResult, ExitReason, StrategyId } from "@/lib/backtest/types";
 import { cn } from "@/lib/cn";
@@ -14,7 +14,7 @@ import { formatNumber, trendClass } from "@/lib/format";
 /** Minimal bar agar hasil backtest bermakna. */
 export const MIN_BACKTEST_BARS = 60;
 
-const REASON_TONE: Record<ExitReason, "up" | "down" | "neutral" | "accent" | "warn"> = { TP: "up", SL: "down", SIGNAL: "accent", TIME: "warn", END: "neutral" };
+const REASON_TONE: Record<ExitReason, "up" | "down" | "neutral" | "accent" | "warn"> = { TP: "up", SL: "down", SIGNAL: "accent", TIME: "warn", END: "neutral", MANUAL: "accent" };
 
 interface BacktestPanelProps {
   bars: OhlcBar[];
@@ -73,8 +73,9 @@ const dateOf = (t: number) => new Date(t * 1000).toLocaleDateString("en-GB", { d
 export function BacktestPanel({ bars, market, decimals, currency, dataKey, result, onResult, markersOn, onToggleMarkers, onClose }: BacktestPanelProps) {
   const [cfg, setCfg] = useState<BacktestConfig>(() => defaultConfig(market));
   const [collapsed, setCollapsed] = useState(false);
-  const [tab, setTab] = useState<"equity" | "trades">("equity");
+  const [tab, setTab] = useState<"equity" | "trades" | "compare">("equity");
   const [error, setError] = useState<string | null>(null);
+  const [comparison, setComparison] = useState<StrategyComparisonRow[] | null>(null);
 
   // Ganti pasar → default modal/fee/lot pasar tersebut (strategi dipertahankan).
   useEffect(() => {
@@ -84,22 +85,42 @@ export function BacktestPanel({ bars, market, decimals, currency, dataKey, resul
   useEffect(() => {
     onResult(null);
     setError(null);
+    setComparison(null);
+    setTab((t) => (t === "compare" ? "equity" : t));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataKey]);
 
   const set = <K extends keyof BacktestConfig>(k: K, v: BacktestConfig[K]) => setCfg((c) => ({ ...c, [k]: v }));
-  const run = () => {
+  const validate = () => {
     if (bars.length < MIN_BACKTEST_BARS) {
       setError(`Butuh minimal ${MIN_BACKTEST_BARS} bar; chart ini baru ${bars.length}. Perpanjang range atau ganti interval.`);
       onResult(null);
-      return;
+      return false;
     }
     if (!(cfg.initialCapital > 0)) {
       setError("Modal awal harus lebih dari 0.");
-      return;
+      return false;
     }
     setError(null);
+    return true;
+  };
+  const run = () => {
+    if (!validate()) return;
     onResult(runBacktest(bars, cfg));
+    if (tab === "compare") setTab("equity");
+  };
+  // Keempat strategi dengan modal, risk, fee, dan SL/TP yang sama; hasil teratas langsung tampil di chart.
+  const compareAll = () => {
+    if (!validate()) return;
+    const rows = compareAllStrategies(bars, cfg);
+    setComparison(rows);
+    setCfg((c) => ({ ...c, strategyId: rows[0].strategyId }));
+    onResult(rows[0].result);
+    setTab("compare");
+  };
+  const pickRow = (row: StrategyComparisonRow) => {
+    setCfg((c) => ({ ...c, strategyId: row.strategyId }));
+    onResult(row.result);
   };
 
   const equityBars = useMemo<OhlcBar[]>(
@@ -177,6 +198,9 @@ export function BacktestPanel({ bars, market, decimals, currency, dataKey, resul
             <button type="button" onClick={run} className="flex h-7 items-center gap-1 rounded-md bg-accent px-3 text-xs font-semibold text-white hover:opacity-90">
               <Play className="h-3 w-3" /> Run Backtest
             </button>
+            <button type="button" onClick={compareAll} className="flex h-7 items-center gap-1 rounded-md border border-accent px-2.5 text-xs font-semibold text-accent hover:bg-accent-soft">
+              <Rows3 className="h-3 w-3" /> Bandingkan Semua
+            </button>
             <button
               type="button"
               onClick={onToggleMarkers}
@@ -220,6 +244,7 @@ export function BacktestPanel({ bars, market, decimals, currency, dataKey, resul
                   [
                     ["equity", "Equity Curve"],
                     ["trades", `Trade Log (${s.totalTrades})`],
+                    ...(comparison ? ([["compare", "Perbandingan"]] as const) : []),
                   ] as const
                 ).map(([id, label]) => (
                   <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={cn("h-6 rounded-sm px-2 text-[11px] font-medium", tab === id ? "bg-accent-soft text-accent" : "text-muted hover:bg-hover hover:text-fg")}>
@@ -231,7 +256,57 @@ export function BacktestPanel({ bars, market, decimals, currency, dataKey, resul
                 </span>
               </div>
 
-              {tab === "equity" ? (
+              {tab === "compare" && comparison ? (
+                <div className="overflow-x-auto px-1 pb-2">
+                  <table className="w-full min-w-[640px] text-xs" data-testid="strategy-comparison">
+                    <thead>
+                      <tr className="border-b border-line text-[10px] uppercase tracking-wider text-subtle">
+                        {["Strategi", "Trade", "W/L", "Win Rate", "Profit Factor", "Net Profit %", "Max DD %"].map((h) => (
+                          <th key={h} className={cn("px-2 py-1 font-medium", h === "Strategi" ? "text-left" : "text-right")}>
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {comparison.map((row, i) => {
+                        const st = row.result.stats;
+                        const selected = result === row.result;
+                        return (
+                          <tr
+                            key={row.strategyId}
+                            data-strategy={row.strategyId}
+                            aria-selected={selected}
+                            tabIndex={0}
+                            onClick={() => pickRow(row)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                pickRow(row);
+                              }
+                            }}
+                            className={cn("cursor-pointer border-b border-line/60 last:border-0 hover:bg-hover", selected && "bg-accent-soft")}
+                          >
+                            <td className="px-2 py-1 text-fg">
+                              {i === 0 && <span className="mr-1 text-accent">★</span>}
+                              {row.name}
+                            </td>
+                            <td className="num px-2 py-1 text-right text-fg">{st.totalTrades}</td>
+                            <td className="num px-2 py-1 text-right">
+                              <span className="text-up">{st.wins}</span>/<span className="text-down">{st.losses}</span>
+                            </td>
+                            <td className="num px-2 py-1 text-right text-fg">{formatNumber(st.winRatePct, 1)}%</td>
+                            <td className="num px-2 py-1 text-right text-fg">{st.profitFactor === null ? (st.wins > 0 ? "∞" : "—") : formatNumber(st.profitFactor, 2)}</td>
+                            <td className={cn("num px-2 py-1 text-right font-semibold", trendClass(st.netProfitPct))}>{pct(st.netProfitPct)}</td>
+                            <td className="num px-2 py-1 text-right text-down">{pct(st.maxDrawdownPct)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  <p className="px-2 pt-1 text-[10px] text-subtle">Modal, sizing, fee, dan SL/TP sama untuk semua strategi · urut Net Profit % · klik baris untuk menampilkan marker strategi itu.</p>
+                </div>
+              ) : tab === "equity" ? (
                 <div className="px-2 pb-2" data-testid="equity-curve">
                   <LightweightChart bars={equityBars} type="area" height={180} showVolume={false} decimals={market === "IDX" ? 0 : 2} />
                 </div>

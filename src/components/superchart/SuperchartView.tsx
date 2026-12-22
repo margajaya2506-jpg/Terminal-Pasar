@@ -1,13 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CompareModal } from "@/components/modals/CompareModal";
 import { IndicatorsModal } from "@/components/modals/IndicatorsModal";
 import { REGISTRY_MAP } from "@/data/assetRegistry";
 import { getQuantProfile, type Asset, type ChartInterval, type MarketCode, type OhlcRange } from "@/data/mockMarketData";
-import { useOhlc, useOhlcMulti } from "@/hooks/useOhlc";
+import type { OhlcBar, OhlcResponse } from "@/data/types";
+import { useBinanceStream } from "@/hooks/useBinanceStream";
+import { ohlcUrl, useOhlc, useOhlcMulti } from "@/hooks/useOhlc";
 import { useQuant } from "@/hooks/useQuant";
-import { INTERVAL_SECONDS } from "@/lib/market/intervals";
+import { INTERVAL_SECONDS, nextHistoryRange } from "@/lib/market/intervals";
+import { defaultReplayStart } from "@/lib/replay/engine";
+import { MAX_HISTORY_LOADS, applyLiveBar, mergeOlderBars, olderEndTime } from "@/lib/superchart/history";
 import { computeCone, type ConePoint } from "@/lib/quant/cone";
 import { formatPct } from "@/lib/format";
 import { INDICATOR_MAP } from "@/lib/ta/catalog";
@@ -21,6 +25,17 @@ import { ChartLegend, type LegendChip } from "./ChartLegend";
 import { ChartToolbar, type ChartStyle } from "./ChartToolbar";
 import { DrawingOverlay } from "./DrawingOverlay";
 import { DrawingToolbar } from "./DrawingToolbar";
+import { ReplayPanel } from "./ReplayPanel";
+
+/** Histori lama Binance yang sudah dimuat untuk satu simbol/interval/range. */
+interface OlderHistory {
+  base: string;
+  bars: OhlcBar[];
+  loads: number;
+  loading: boolean;
+  exhausted: boolean;
+  note: string | null;
+}
 
 interface SuperchartViewProps {
   market: MarketCode;
@@ -34,7 +49,10 @@ interface SuperchartViewProps {
 export function SuperchartView({ market, symbol, asset, interval, onIntervalChange, onOpenSearch }: SuperchartViewProps) {
   const key = `${market}:${symbol}`;
   const [chartStyle, setChartStyle] = useState<ChartStyle>("candles");
-  const [range, setRange] = useState<OhlcRange>(() => INTERVAL_DEFAULT_RANGE[interval]);
+  // Range disimpan bersama interval asalnya: bila interval berubah dari luar (URL, deep link, tombol back),
+  // range lama yang tidak cocok (mis. 5D di chart 1D = 5 bar) diganti range default interval baru.
+  const [rangeState, setRangeState] = useState<{ interval: ChartInterval; range: OhlcRange }>(() => ({ interval, range: INTERVAL_DEFAULT_RANGE[interval] }));
+  const range = rangeState.interval === interval ? rangeState.range : applyIntervalChange(interval, rangeState.range).range;
   const [resetToken, setResetToken] = useState(0);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -42,21 +60,102 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
   const [backtestOpen, setBacktestOpen] = useState(false);
   const [backtest, setBacktest] = useState<BacktestResult | null>(null);
   const [markersOn, setMarkersOn] = useState(true);
+  /** Range yang dinaikkan otomatis saat histori Yahoo dimuat ke kiri (berlaku untuk `base` tertentu saja). */
+  const [autoRange, setAutoRange] = useState<{ base: string; range: OhlcRange; note: string | null } | null>(null);
+  const [older, setOlder] = useState<OlderHistory | null>(null);
+  const [replay, setReplay] = useState<{ base: string; index: number } | null>(null);
+  const [replayMarkers, setReplayMarkers] = useState<TradeMarker[] | null>(null);
 
   const chart = useChartStore();
   const toggles = { cone: chart.coneEnabled, autoSetup: chart.autoSetupEnabled };
   const quant = useQuant(market, symbol);
   const q = quant.data && quant.data.key === key ? quant.data : null;
-  const main = useOhlc(market, symbol, interval, range);
+  // `viewKey` = pilihan pengguna (simbol/interval/range). Berubah → chart di-fit ulang dan histori tambahan dibuang.
+  const viewKey = `${key}|${interval}|${range}`;
+  const auto = autoRange && autoRange.base === viewKey ? autoRange : null;
+  const fetchRange = auto?.range ?? range;
+  const main = useOhlc(market, symbol, interval, fetchRange);
   const compareKeys = chart.compare.map((c) => c.key);
   const compareData = useOhlcMulti(compareKeys, interval, range);
+  const replayActive = replay !== null && replay.base === viewKey;
+  const hist = older && older.base === viewKey ? older : null;
 
-  const bars = main.data && main.data.key === key ? main.data.bars : [];
+  const mainData: OhlcResponse | null = main.data && main.data.key === key ? main.data : null;
+  const isLive = mainData?.status === "live";
+  const isBinance = mainData?.source === "binance";
+  const providerSymbol = asset?.providerSymbol ?? (market === "CRYPTO" ? symbol : null);
+  const stream = useBinanceStream(providerSymbol, interval, market === "CRYPTO" && isLive && isBinance && !replayActive);
+
+  const baseBars = useMemo(() => mergeOlderBars(mainData?.bars ?? [], hist?.bars ?? []), [mainData, hist?.bars]);
+  const bars = useMemo(() => (replayActive ? baseBars : applyLiveBar(baseBars, stream.bar)), [baseBars, stream.bar, replayActive]);
+  const replayIndex = replayActive ? Math.min(replay.index, bars.length - 1) : -1;
+  const displayBars = useMemo(() => (replayActive ? bars.slice(0, replayIndex + 1) : bars), [bars, replayActive, replayIndex]);
+
+  // Simbol/interval/range berganti → replay & histori tambahan untuk data lama ditinggalkan.
+  useEffect(() => {
+    setReplay((r) => (r && r.base !== viewKey ? null : r));
+    setReplayMarkers(null);
+  }, [viewKey]);
   // Ticker dinamis (mis. crypto) memakai desimal adaptif dari respons OHLC.
   const decimals = asset && !asset.dynamic ? asset.decimals : (main.data?.key === key ? main.data.decimals : undefined) ?? asset?.decimals ?? 2;
-  const idx = hoverIndex !== null && hoverIndex >= 0 && hoverIndex < bars.length ? hoverIndex : bars.length - 1;
-  const bar = bars[idx] ?? null;
-  const prevClose = idx > 0 ? bars[idx - 1].close : null;
+  const idx = hoverIndex !== null && hoverIndex >= 0 && hoverIndex < displayBars.length ? hoverIndex : displayBars.length - 1;
+  const bar = displayBars[idx] ?? null;
+  const prevClose = idx > 0 ? displayBars[idx - 1].close : null;
+
+  // ---- Auto-load histori lama saat chart digeser mentok kiri ----
+  const olderAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => olderAbort.current?.abort(), [viewKey]);
+  const loadOlder = () => {
+    if (replayActive || !mainData || !isLive || bars.length === 0 || main.loading) return;
+    if (isBinance) {
+      const cur: OlderHistory = hist ?? { base: viewKey, bars: [], loads: 0, loading: false, exhausted: false, note: null };
+      if (cur.loading || cur.exhausted) return;
+      if (cur.loads >= MAX_HISTORY_LOADS) {
+        if (!cur.note) setOlder({ ...cur, note: `Maks. ${MAX_HISTORY_LOADS} batch histori lama` });
+        return;
+      }
+      const end = olderEndTime(baseBars);
+      if (end === null) return;
+      const base = viewKey;
+      setOlder({ ...cur, loading: true });
+      olderAbort.current?.abort();
+      const controller = (olderAbort.current = new AbortController());
+      fetch(`${ohlcUrl(market, symbol, interval, range)}&endTime=${end}`, { signal: controller.signal, cache: "no-store" })
+        .then((r) => (r.ok ? (r.json() as Promise<OhlcResponse>) : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((res) => {
+          setOlder((o) => {
+            const prev = o && o.base === base ? o : cur;
+            const merged = mergeOlderBars(prev.bars, res.bars ?? []);
+            const added = merged.length - prev.bars.length;
+            const exhausted = res.status === "live" && (res.hasMoreHistory === false || added === 0);
+            return {
+              base,
+              bars: merged,
+              loads: prev.loads + 1,
+              loading: false,
+              exhausted,
+              note: exhausted ? "Awal histori Binance tercapai" : res.status !== "live" ? "Histori lama gagal dimuat" : null,
+            };
+          });
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setOlder((o) => ({ ...(o && o.base === base ? o : cur), loading: false, note: "Histori lama gagal dimuat" }));
+        });
+      return;
+    }
+    const next = nextHistoryRange(interval, fetchRange);
+    if (!next) {
+      if (!auto?.note) setAutoRange({ base: viewKey, range: fetchRange, note: isIntraday(interval) ? `Batas histori ${interval} Yahoo` : "Seluruh histori sudah dimuat" });
+      return;
+    }
+    setAutoRange({ base: viewKey, range: next, note: null });
+  };
+  const loadOlderRef = useRef(loadOlder);
+  loadOlderRef.current = loadOlder;
+  const onReachLeftEdge = useCallback(() => loadOlderRef.current(), []);
+  const historyLoading = Boolean(hist?.loading) || (auto !== null && auto.range !== range && main.loading);
+  const historyNote = hist?.note ?? auto?.note ?? null;
 
   const compareSeries: CompareSeriesInput[] = useMemo(
     () =>
@@ -72,20 +171,21 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
 
   // Auto Setup: level triple-barrier dari Quant Engine (ATR14 harian); selama memuat pakai profil cadangan.
   const autoSetup = useMemo(() => {
-    if (!toggles.autoSetup) return null;
+    // Saat replay, level Quant (dihitung dari data terbaru) disembunyikan agar tidak membocorkan masa depan.
+    if (!toggles.autoSetup || replayActive) return null;
     return q?.profile.levels ?? getQuantProfile(key, asset?.last)?.levels ?? null;
-  }, [toggles.autoSetup, q, key, asset?.last]);
+  }, [toggles.autoSetup, replayActive, q, key, asset?.last]);
 
   // Cone: dihitung dari bar aktif (mengikuti interval chart); cadangan cone harian dari endpoint quant.
   const cone = useMemo(() => {
     if (!toggles.cone) return null;
-    const own = computeCone(bars, { stepSeconds: INTERVAL_SECONDS[interval] });
+    const own = computeCone(displayBars, { stepSeconds: INTERVAL_SECONDS[interval] });
     if (own) return { points: own.points, up1s: own.summary.up1s, down1s: own.summary.down1s, source: "chart" as const };
-    if (interval === "1D" && q && q.cone.length > 0) {
+    if (interval === "1D" && !replayActive && q && q.cone.length > 0) {
       return { points: q.cone as ConePoint[], up1s: q.cone20Pct.up1s, down1s: q.cone20Pct.down1s, source: "quant" as const };
     }
     return null;
-  }, [toggles.cone, bars, interval, q]);
+  }, [toggles.cone, displayBars, interval, q, replayActive]);
 
   const chips: LegendChip[] = [
     ...chart.activeIndicators
@@ -131,12 +231,26 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
 
   // Marker BUY di candle entry, SELL di candle exit (dengan alasan keluar).
   const markers = useMemo<TradeMarker[] | null>(() => {
+    if (replayActive) return replayMarkers;
     if (!backtestOpen || !markersOn || !backtest) return null;
     return backtest.trades.flatMap((t) => [
       { time: t.entryTime, side: "BUY" as const, text: "BUY" },
       { time: t.exitTime, side: "SELL" as const, text: `SELL ${t.exitReason}` },
     ]);
-  }, [backtestOpen, markersOn, backtest]);
+  }, [replayActive, replayMarkers, backtestOpen, markersOn, backtest]);
+
+  const toggleReplay = () => {
+    if (replayActive) {
+      setReplay(null);
+      setReplayMarkers(null);
+    } else {
+      if (bars.length < 3) return;
+      setBacktestOpen(false);
+      setReplay({ base: viewKey, index: defaultReplayStart(bars.length) });
+    }
+    setResetToken((n) => n + 1);
+  };
+  const setReplayIndex = useCallback((i: number) => setReplay((r) => (r ? { ...r, index: i } : r)), []);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -153,19 +267,30 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
         onOpenIndicators={() => setIndicatorsOpen(true)}
         onIntervalChange={(iv) => {
           const next = applyIntervalChange(iv, range);
-          setRange(next.range);
+          setRangeState(next);
           onIntervalChange(next.interval);
         }}
         onChartStyleChange={setChartStyle}
         onToggle={(k) => chart.toggleFeature(k)}
         backtestOpen={backtestOpen}
-        onToggleBacktest={() => setBacktestOpen((o) => !o)}
+        onToggleBacktest={() => {
+          if (!backtestOpen && replayActive) {
+            setReplay(null);
+            setReplayMarkers(null);
+            setResetToken((n) => n + 1);
+          }
+          setBacktestOpen((o) => !o);
+        }}
+        replayActive={replayActive}
+        onToggleReplay={toggleReplay}
       />
       <div className="flex min-h-0 flex-1">
         <DrawingToolbar assetKey={key} />
         <ChartCanvas
-          dataKey={`${key}|${interval}|${range}`}
-          bars={bars}
+          dataKey={`${key}|${interval}|${fetchRange}`}
+          viewKey={viewKey}
+          onReachLeftEdge={onReachLeftEdge}
+          bars={displayBars}
           decimals={decimals}
           chartStyle={chartStyle}
           intraday={isIntraday(interval)}
@@ -186,24 +311,41 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                 symbol={symbol}
                 interval={interval}
                 decimals={decimals}
-                status={main.data?.key === key ? main.data.status : null}
-                loading={main.loading}
+                status={mainData ? mainData.status : null}
+                loading={main.loading && !historyLoading}
                 bar={bar}
                 prevClose={prevClose}
                 chips={chips}
+                streaming={stream.connected && !replayActive}
+                historyLoading={historyLoading}
+                historyNote={replayActive ? null : historyNote}
+                replay={replayActive}
               />
               <DrawingOverlay engine={engine} bars={chartBars} assetKey={key} decimals={decimals} />
             </>
           )}
         </ChartCanvas>
       </div>
-      {backtestOpen && (
+      {replayActive && (
+        <ReplayPanel
+          key={viewKey}
+          bars={bars}
+          index={replayIndex}
+          onIndexChange={setReplayIndex}
+          market={market}
+          decimals={decimals}
+          currency={asset?.currency ?? ""}
+          onMarkers={setReplayMarkers}
+          onExit={toggleReplay}
+        />
+      )}
+      {backtestOpen && !replayActive && (
         <BacktestPanel
           bars={bars}
           market={market}
           decimals={decimals}
           currency={asset?.currency ?? ""}
-          dataKey={`${key}|${interval}|${range}`}
+          dataKey={viewKey}
           result={backtest}
           onResult={setBacktest}
           markersOn={markersOn}
@@ -217,7 +359,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
         percentMode={percentMode}
         onRangeChange={(r) => {
           const next = applyRangePreset(r);
-          setRange(next.range);
+          setRangeState(next);
           if (next.interval !== interval) onIntervalChange(next.interval);
         }}
         onScaleChange={(s) => {

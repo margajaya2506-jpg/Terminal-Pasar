@@ -27,10 +27,18 @@ interface ChartLegendProps {
   bar: OhlcBar | null;
   prevClose: number | null;
   chips: LegendChip[];
+  /** WebSocket candle live (crypto) sedang terhubung. */
+  streaming?: boolean;
+  /** Sedang memuat histori lama (geser mentok kiri). */
+  historyLoading?: boolean;
+  /** Info batas histori provider, mis. "Batas histori 1m Yahoo". */
+  historyNote?: string | null;
+  /** Mode Bar Replay aktif. */
+  replay?: boolean;
 }
 
 /** Legend mengambang kiri atas: SYMBOL · INTERVAL, status, OHLCV & %Chg (ikut crosshair), chip aktif. */
-export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips }: ChartLegendProps) {
+export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay }: ChartLegendProps) {
   const fmt = (v: number) => formatPrice({ decimals }, v);
   const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
   return (
@@ -44,7 +52,27 @@ export function ChartLegend({ symbol, interval, decimals, status, loading, bar, 
             {status === "live" ? "LIVE" : status === "unavailable" ? "NO DATA" : "MOCK"}
           </Badge>
         )}
+        {streaming && (
+          <span data-testid="stream-badge">
+            <Badge tone="up">STREAM</Badge>
+          </span>
+        )}
+        {replay && (
+          <span data-testid="replay-badge">
+            <Badge tone="warn">REPLAY</Badge>
+          </span>
+        )}
         {loading && <span className="text-subtle">memuat…</span>}
+        {historyLoading && (
+          <span className="text-subtle" data-testid="history-loading">
+            memuat histori lama…
+          </span>
+        )}
+        {!historyLoading && historyNote && (
+          <span className="text-subtle" data-testid="history-note">
+            {historyNote}
+          </span>
+        )}
       </div>
       {bar ? (
         <div className="num flex flex-wrap gap-x-2 text-muted" data-testid="chart-ohlc">

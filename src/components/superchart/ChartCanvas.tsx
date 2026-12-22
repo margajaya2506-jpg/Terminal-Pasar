@@ -17,6 +17,7 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type LogicalRange,
   type MouseEventParams,
   type SeriesType,
   type Time,
@@ -25,6 +26,7 @@ import {
 import { CHART_THEMES, prepareBars } from "@/components/charts/LightweightChart";
 import type { OhlcBar } from "@/data/types";
 import type { ConePoint } from "@/lib/quant/cone";
+import { LEFT_EDGE_THRESHOLD } from "@/lib/superchart/history";
 import { computeIndicator, type IndicatorOutput } from "@/lib/ta/catalog";
 import { useTerminalStore } from "@/store/useTerminalStore";
 import type { ChartStyle } from "./ChartToolbar";
@@ -55,8 +57,15 @@ export interface AutoSetupLevels {
 }
 
 interface ChartCanvasProps {
-  /** Berubah saat simbol/interval/range berganti → chart di-fit ulang. */
+  /** Identitas deret data (simbol/interval/range). */
   dataKey: string;
+  /**
+   * Berubah → chart di-fit ulang (default = `dataKey`). Dibuat tetap saat histori lama dimuat otomatis
+   * atau candle live masuk, supaya posisi scroll/zoom pengguna tidak ter-reset.
+   */
+  viewKey?: string;
+  /** Dipanggil saat pengguna menggeser chart mentok ke kiri (`visibleLogicalRange.from < 5`). */
+  onReachLeftEdge?: () => void;
   bars: OhlcBar[];
   decimals: number;
   chartStyle: ChartStyle;
@@ -111,6 +120,16 @@ export function ChartCanvas(props: ChartCanvasProps) {
   const fittedKey = useRef<string | null>(null);
   const hoverCb = useRef(props.onHoverIndex);
   hoverCb.current = props.onHoverIndex;
+  const edgeCb = useRef(props.onReachLeftEdge);
+  edgeCb.current = props.onReachLeftEdge;
+  /** Abaikan perubahan range akibat fit/scroll/setData terprogram (bukan geseran pengguna). */
+  const suppressEdgeUntil = useRef(0);
+  const quiet = () => {
+    suppressEdgeUntil.current = Date.now() + 600;
+  };
+  /** Deret terakhir yang sudah dikirim ke series (untuk update candle terakhir tanpa setData penuh). */
+  const appliedRef = useRef<{ bars: OhlcBar[]; style: ChartStyle; series: ISeriesApi<SeriesType>; palette: unknown } | null>(null);
+  const viewKey = props.viewKey ?? props.dataKey;
 
   const [engine, setEngine] = useState<ChartEngine | null>(null);
   const theme = useTerminalStore((s) => s.theme);
@@ -134,6 +153,11 @@ export function ChartCanvas(props: ChartCanvasProps) {
       hoverCb.current(inside ? Math.round(p.logical as number) : null);
     };
     chart.subscribeCrosshairMove(onMove);
+    const onRange = (r: LogicalRange | null) => {
+      if (!r || Date.now() < suppressEdgeUntil.current) return;
+      if (r.from < LEFT_EDGE_THRESHOLD) edgeCb.current?.();
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     const ro = new ResizeObserver((entries) => {
       const r = entries[0]?.contentRect;
       if (r && r.width > 0 && r.height > 0) chart.applyOptions({ width: Math.floor(r.width), height: Math.floor(r.height) });
@@ -142,6 +166,7 @@ export function ChartCanvas(props: ChartCanvasProps) {
     return () => {
       ro.disconnect();
       chart.unsubscribeCrosshairMove(onMove);
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       chart.remove();
       chartRef.current = null;
       priceRef.current = null;
@@ -151,6 +176,7 @@ export function ChartCanvas(props: ChartCanvasProps) {
       setupLinesRef.current = [];
       coneRef.current = [];
       markersRef.current = null;
+      appliedRef.current = null;
       setEngine(null);
     };
   }, []);
@@ -178,6 +204,7 @@ export function ChartCanvas(props: ChartCanvasProps) {
       chart.priceScale("vol", 0).applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
     }
     fittedKey.current = null;
+    appliedRef.current = null;
     setEngine({ chart, price });
   }, [chartStyle, decimals]);
 
@@ -215,21 +242,45 @@ export function ChartCanvas(props: ChartCanvasProps) {
     }
   }, [palette, chartStyle, engine]);
 
-  // 4) Data harga + volume. fitContent hanya saat simbol/interval/range/tipe berubah.
+  // 4) Data harga + volume. fitContent hanya saat `viewKey` berubah (simbol/interval/range pilihan pengguna/tipe).
+  //    Candle live / langkah replay (bar terakhir berubah atau bertambah satu) → series.update() saja, tanpa reset zoom.
+  //    Histori lama yang ditempel di depan → setData; Lightweight Charts menjaga posisi relatif terhadap bar terakhir.
   useEffect(() => {
     const price = priceRef.current;
     if (!price) return;
     const t = (b: OhlcBar) => b.time as UTCTimestamp;
-    if (chartStyle === "candles") price.setData(bars.map((b) => ({ time: t(b), open: b.open, high: b.high, low: b.low, close: b.close })));
-    else price.setData(bars.map((b) => ({ time: t(b), value: b.close })));
-    volumeRef.current?.setData(
-      bars.map((b) => ({ time: t(b), value: b.volume, color: alpha(b.close >= b.open ? palette.up : palette.down, 0.3) })),
-    );
-    if (bars.length > 0 && fittedKey.current !== props.dataKey) {
-      chartRef.current?.timeScale().fitContent();
-      fittedKey.current = props.dataKey;
+    const point = (b: OhlcBar) =>
+      chartStyle === "candles" ? { time: t(b), open: b.open, high: b.high, low: b.low, close: b.close } : { time: t(b), value: b.close };
+    const vol = (b: OhlcBar) => ({ time: t(b), value: b.volume, color: alpha(b.close >= b.open ? palette.up : palette.down, 0.3) });
+    const prev = appliedRef.current;
+    const n = bars.length;
+    const incremental =
+      prev !== null &&
+      prev.series === price &&
+      prev.style === chartStyle &&
+      prev.palette === palette &&
+      fittedKey.current === viewKey &&
+      n > 1 &&
+      prev.bars.length > 1 &&
+      prev.bars[0].time === bars[0].time &&
+      ((n === prev.bars.length && prev.bars[n - 1].time === bars[n - 1].time && prev.bars[n - 2].time === bars[n - 2].time) ||
+        (n === prev.bars.length + 1 && prev.bars[n - 2].time === bars[n - 2].time));
+    if (incremental) {
+      const last = bars[n - 1];
+      price.update(point(last));
+      volumeRef.current?.update(vol(last));
+    } else {
+      quiet();
+      price.setData(bars.map(point));
+      volumeRef.current?.setData(bars.map(vol));
     }
-  }, [bars, chartStyle, palette, props.dataKey, engine]);
+    appliedRef.current = { bars, style: chartStyle, series: price, palette };
+    if (n > 0 && fittedKey.current !== viewKey) {
+      quiet();
+      chartRef.current?.timeScale().fitContent();
+      fittedKey.current = viewKey;
+    }
+  }, [bars, chartStyle, palette, viewKey, engine]);
 
   // 5) Pembanding (LineSeries per simbol).
   useEffect(() => {
@@ -265,7 +316,10 @@ export function ChartCanvas(props: ChartCanvasProps) {
 
   // 7) Reset → fitContent.
   useEffect(() => {
-    if (props.resetToken > 0) chartRef.current?.timeScale().fitContent();
+    if (props.resetToken > 0) {
+      quiet();
+      chartRef.current?.timeScale().fitContent();
+    }
   }, [props.resetToken]);
 
   // 8) Indikator: overlay di pane 0, RSI/MACD di sub-pane.
@@ -374,11 +428,12 @@ export function ChartCanvas(props: ChartCanvasProps) {
     });
     // Saat cone baru muncul (atau simbol/interval berganti), geser ke kanan tanpa mengubah zoom
     // supaya 20 bar proyeksi langsung terlihat.
-    if (coneShownKey.current !== props.dataKey) {
+    if (coneShownKey.current !== viewKey) {
+      quiet();
       chart.timeScale().scrollToRealTime();
-      coneShownKey.current = props.dataKey;
+      coneShownKey.current = viewKey;
     }
-  }, [props.cone, lastBar, palette, engine, props.dataKey]);
+  }, [props.cone, lastBar, palette, engine, viewKey]);
 
   // 11) Marker BUY (panah hijau di bawah candle entry) & SELL (panah merah di atas candle exit) — API resmi v5.
   useEffect(() => {
