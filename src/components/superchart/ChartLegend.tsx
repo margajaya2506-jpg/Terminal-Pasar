@@ -37,10 +37,14 @@ interface ChartLegendProps {
   replay?: boolean;
   /** Pemilih cepat gaya Auto Setup (tampil saat Auto Setup aktif). */
   setupMode?: { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void };
+  /** Pemilih arah Auto Setup: Auto / LONG / SHORT. */
+  setupBias?: { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void };
+  /** Badge Multi-Timeframe, mis. "ALIGNED · HTF 1H LONG". */
+  mtf?: { tone: "up" | "warn" | "neutral"; text: string; title: string };
 }
 
 /** Legend mengambang kiri atas: SYMBOL · INTERVAL, status, OHLCV & %Chg (ikut crosshair), chip aktif. */
-export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay, setupMode }: ChartLegendProps) {
+export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay, setupMode, setupBias, mtf }: ChartLegendProps) {
   const fmt = (v: number) => formatPrice({ decimals }, v);
   const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
   return (
@@ -88,19 +92,15 @@ export function ChartLegend({ symbol, interval, decimals, status, loading, bar, 
       ) : (
         !loading && <div className="text-subtle">Tidak ada data untuk rentang ini.</div>
       )}
-      {setupMode && (
-        <div className="pointer-events-auto flex w-fit items-center gap-0.5 rounded-sm border border-line bg-panel/90 p-0.5 backdrop-blur-sm" role="group" aria-label="Gaya Auto Setup" data-testid="setup-mode">
-          {setupMode.options.map((o) => (
-            <button
-              key={o.value}
-              type="button"
-              aria-pressed={setupMode.value === o.value}
-              onClick={() => setupMode.onChange(o.value)}
-              className={cn("rounded-[3px] px-1.5 py-px text-[10px]", setupMode.value === o.value ? "bg-accent-soft text-accent" : "text-muted hover:text-fg")}
-            >
-              {o.label}
-            </button>
-          ))}
+      {(setupMode || setupBias || mtf) && (
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1">
+          {setupMode && <Segmented label="Gaya Auto Setup" testId="setup-mode" control={setupMode} />}
+          {setupBias && <Segmented label="Arah Auto Setup" testId="setup-bias" control={setupBias} toneOf={(v) => (v === "LONG" ? "text-up" : v === "SHORT" ? "text-down" : "text-accent")} />}
+          {mtf && (
+            <span title={mtf.title} data-testid="mtf-badge" data-tone={mtf.tone} className="cursor-help">
+              <Badge tone={mtf.tone}>{mtf.text}</Badge>
+            </span>
+          )}
         </div>
       )}
       {chips.length > 0 && (
@@ -131,6 +131,37 @@ export function ChartLegend({ symbol, interval, decimals, status, loading, bar, 
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function Segmented({
+  label,
+  testId,
+  control,
+  toneOf,
+}: {
+  label: string;
+  testId: string;
+  control: { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void };
+  toneOf?: (v: string) => string;
+}) {
+  return (
+    <div className="flex w-fit items-center gap-0.5 rounded-sm border border-line bg-panel/90 p-0.5 backdrop-blur-sm" role="group" aria-label={label} data-testid={testId}>
+      {control.options.map((o) => {
+        const on = control.value === o.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={on}
+            onClick={() => control.onChange(o.value)}
+            className={cn("rounded-[3px] px-1.5 py-px text-[10px]", on ? cn("bg-accent-soft", toneOf ? toneOf(o.value) : "text-accent") : "text-muted hover:text-fg")}
+          >
+            {o.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

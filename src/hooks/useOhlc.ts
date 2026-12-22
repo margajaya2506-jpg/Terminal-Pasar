@@ -17,15 +17,22 @@ interface State {
   error: string | null;
 }
 
-/** Ambil OHLC dari /api/market/ohlc dengan cache client 60 detik. */
-export function useOhlc(market: string, symbol: string, interval: ChartInterval, range: OhlcRange): State {
-  const url = ohlcUrl(market, symbol, interval, range);
+/**
+ * Ambil OHLC dari /api/market/ohlc dengan cache client 60 detik.
+ * `enabled = false` → tidak ada request (dipakai fetch HTF yang hanya perlu saat Auto Setup aktif).
+ */
+export function useOhlc(market: string, symbol: string, interval: ChartInterval, range: OhlcRange, enabled = true): State {
+  const url = enabled ? ohlcUrl(market, symbol, interval, range) : null;
   const [state, setState] = useState<State>(() => {
-    const hit = cache.get(url);
-    return { data: hit?.data ?? null, loading: !hit, error: null };
+    const hit = url ? cache.get(url) : undefined;
+    return { data: hit?.data ?? null, loading: Boolean(url) && !hit, error: null };
   });
 
   useEffect(() => {
+    if (!url) {
+      setState({ data: null, loading: false, error: null });
+      return;
+    }
     const hit = cache.get(url);
     if (hit && Date.now() - hit.at < CLIENT_TTL_MS) {
       setState({ data: hit.data, loading: false, error: null });

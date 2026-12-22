@@ -3,13 +3,15 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { ChartInterval } from "@/data/types";
-import type { AdaptiveSetup, SetupModeOverride } from "@/lib/quant/adaptiveSetup";
+import type { AdaptiveSetup, MtfAlignment, SetupBias, SetupBiasOverride, SetupModeOverride } from "@/lib/quant/adaptiveSetup";
 import { DEFAULT_FAVORITE_INDICATORS } from "@/lib/ta/catalog";
 
 /** Auto Setup yang sedang tampil di Supercharts (dibaca Position Sizer di sidebar). */
 export interface LiveSetup extends AdaptiveSetup {
   key: string;
   interval: ChartInterval;
+  /** Status Multi-Timeframe (null bila HTF tidak ada / belum dimuat). */
+  htf?: { interval: ChartInterval; bias: SetupBias | null; alignment: MtfAlignment | null } | null;
 }
 
 export const MAX_COMPARE = 3;
@@ -32,6 +34,9 @@ interface ChartState {
   autoSetupEnabled: boolean;
   /** Gaya Auto Setup: AUTO mengikuti timeframe chart. */
   setupMode: SetupModeOverride;
+  /** Arah Auto Setup: AUTO = bias lokal, LONG/SHORT = override manual. */
+  setupBiasOverride: SetupBiasOverride;
+  setSetupBiasOverride: (bias: SetupBiasOverride) => void;
   /** Tidak disimpan: level Auto Setup aktif dari timeframe chart. */
   liveSetup: LiveSetup | null;
   setSetupMode: (mode: SetupModeOverride) => void;
@@ -74,6 +79,8 @@ export const useChartStore = create<ChartState>()(
       coneEnabled: false,
       autoSetupEnabled: false,
       setupMode: "AUTO",
+      setupBiasOverride: "AUTO",
+      setSetupBiasOverride: (setupBiasOverride) => set({ setupBiasOverride }),
       liveSetup: null,
       setSetupMode: (setupMode) => set({ setupMode }),
       setLiveSetup: (liveSetup) => set({ liveSetup }),
@@ -127,6 +134,7 @@ export const useChartStore = create<ChartState>()(
         coneEnabled: s.coneEnabled,
         autoSetupEnabled: s.autoSetupEnabled,
         setupMode: s.setupMode,
+        setupBiasOverride: s.setupBiasOverride,
       }),
     },
   ),

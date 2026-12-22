@@ -12,7 +12,17 @@ import { useQuant } from "@/hooks/useQuant";
 import { INTERVAL_SECONDS, nextHistoryRange } from "@/lib/market/intervals";
 import { defaultReplayStart } from "@/lib/replay/engine";
 import { MAX_HISTORY_LOADS, applyLiveBar, mergeOlderBars, olderEndTime } from "@/lib/superchart/history";
-import { SETUP_MODE_LABEL, computeAdaptiveSetup, setupSummary, type SetupModeOverride } from "@/lib/quant/adaptiveSetup";
+import {
+  SETUP_BIAS_LABEL,
+  SETUP_MODE_LABEL,
+  computeAdaptiveSetup,
+  evaluateMtfAlignment,
+  higherTimeframeFor,
+  localBias,
+  setupSummary,
+  type SetupBiasOverride,
+  type SetupModeOverride,
+} from "@/lib/quant/adaptiveSetup";
 import { computeCone, type ConePoint } from "@/lib/quant/cone";
 import { formatPct } from "@/lib/format";
 import { INDICATOR_MAP } from "@/lib/ta/catalog";
@@ -172,14 +182,36 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
 
   // Auto Setup adaptif: Entry/SL/TP1/TP2 dari ATR14 bar yang sedang tampil (ikut timeframe & replay, tanpa look-ahead).
   const adaptive = useMemo(
-    () => (toggles.autoSetup ? computeAdaptiveSetup({ bars: displayBars, interval, market, decimals, modeOverride: chart.setupMode }) : null),
-    [toggles.autoSetup, displayBars, interval, market, decimals, chart.setupMode],
+    () =>
+      toggles.autoSetup
+        ? computeAdaptiveSetup({ bars: displayBars, interval, market, decimals, modeOverride: chart.setupMode, biasOverride: chart.setupBiasOverride })
+        : null,
+    [toggles.autoSetup, displayBars, interval, market, decimals, chart.setupMode, chart.setupBiasOverride],
   );
   const autoSetup = adaptive;
+
+  // Multi-Timeframe: bias timeframe besar (HTF) hanya diambil saat Auto Setup aktif; memakai cache client useOhlc.
+  const htf = higherTimeframeFor(interval);
+  const htfOhlc = useOhlc(market, symbol, htf ?? "1D", htf ? INTERVAL_DEFAULT_RANGE[htf] : "1Y", toggles.autoSetup && htf !== null);
+  const htfBias = useMemo(() => {
+    if (!htf || !toggles.autoSetup) return null;
+    const d = htfOhlc.data && htfOhlc.data.key === key && htfOhlc.data.status === "live" ? htfOhlc.data : null;
+    if (!d) return null;
+    let hb = d.bars;
+    // Replay: hanya candle HTF yang sudah tutup sebelum bar terakhir yang tampil (tanpa look-ahead).
+    const last = displayBars[displayBars.length - 1];
+    if (replayActive && last) {
+      const limit = last.time + INTERVAL_SECONDS[interval];
+      hb = hb.filter((b) => b.time + INTERVAL_SECONDS[htf] <= limit);
+    }
+    return localBias(hb);
+  }, [htf, toggles.autoSetup, htfOhlc.data, key, replayActive, displayBars, interval]);
+  const alignment = adaptive ? evaluateMtfAlignment(adaptive.bias, htfBias) : null;
+
   const setLiveSetup = chart.setLiveSetup;
   useEffect(() => {
-    setLiveSetup(adaptive ? { ...adaptive, key, interval } : null);
-  }, [adaptive, key, interval, setLiveSetup]);
+    setLiveSetup(adaptive ? { ...adaptive, key, interval, htf: htf ? { interval: htf, bias: htfBias, alignment } : null } : null);
+  }, [adaptive, key, interval, htf, htfBias, alignment, setLiveSetup]);
   useEffect(() => () => setLiveSetup(null), [setLiveSetup]);
 
   // Cone: dihitung dari bar aktif (mengikuti interval chart); cadangan cone harian dari endpoint quant.
@@ -333,6 +365,22 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                         options: (Object.keys(SETUP_MODE_LABEL) as SetupModeOverride[]).map((m) => ({ value: m, label: SETUP_MODE_LABEL[m] })),
                         onChange: (v) => chart.setSetupMode(v as SetupModeOverride),
                       }
+                    : undefined
+                }
+                setupBias={
+                  toggles.autoSetup
+                    ? {
+                        value: chart.setupBiasOverride,
+                        options: (Object.keys(SETUP_BIAS_LABEL) as SetupBiasOverride[]).map((b) => ({ value: b, label: SETUP_BIAS_LABEL[b] })),
+                        onChange: (v) => chart.setSetupBiasOverride(v as SetupBiasOverride),
+                      }
+                    : undefined
+                }
+                mtf={
+                  toggles.autoSetup && htf && adaptive
+                    ? alignment && htfBias
+                      ? { tone: alignment === "ALIGNED" ? "up" : "warn", text: `${alignment === "ALIGNED" ? "ALIGNED" : "COUNTER-TREND"} · HTF ${htf} ${htfBias}`, title: alignment === "ALIGNED" ? `Searah tren ${htf}` : "Sinyal timeframe ini berlawanan dengan tren besar; klik LONG/SHORT untuk override searah tren" }
+                      : { tone: "neutral", text: htfOhlc.loading ? `HTF ${htf} …` : `HTF ${htf} —`, title: htfOhlc.loading ? `Memuat tren ${htf}` : `Data ${htf} belum cukup untuk menentukan tren` }
                     : undefined
                 }
               />

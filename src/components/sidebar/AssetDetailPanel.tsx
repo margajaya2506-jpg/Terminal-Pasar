@@ -176,6 +176,12 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
       {liveSetup && (
         <p className="-mb-2 text-[10px] text-subtle" data-testid="level-source">
           Level dari {liveLabel} · {liveSetup.bias}
+          {liveSetup.biasOverridden ? " (manual)" : ""}
+          {liveSetup.htf?.alignment && liveSetup.htf.bias && (
+            <span className={liveSetup.htf.alignment === "ALIGNED" ? "text-up" : "text-warn"}>
+              {" "}· {liveSetup.htf.alignment === "ALIGNED" ? "searah" : "berlawanan dengan"} HTF {liveSetup.htf.interval} {liveSetup.htf.bias}
+            </span>
+          )}
         </p>
       )}
       <div className={cn("grid gap-1.5", liveSetup ? "grid-cols-4" : "grid-cols-3")} data-testid="level-cards">

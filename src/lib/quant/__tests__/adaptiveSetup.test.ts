@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChartInterval, OhlcBar } from "@/data/types";
 import { atr } from "@/lib/ta/indicators";
-import { MIN_SETUP_BARS, SETUP_MULTIPLIERS, computeAdaptiveSetup, localBias, modeForInterval, setupSummary, tickStep } from "../adaptiveSetup";
+import { MIN_SETUP_BARS, SETUP_MULTIPLIERS, computeAdaptiveSetup, evaluateMtfAlignment, higherTimeframeFor, localBias, modeForInterval, setupSummary, tickStep } from "../adaptiveSetup";
 import { idxTickSize } from "../ticks";
 
 /** Deret naik dengan range candle `range` (ATR ≈ range). */
@@ -88,5 +88,48 @@ describe("computeAdaptiveSetup", () => {
   it("bar terlalu sedikit → null; ringkasan legend", () => {
     expect(computeAdaptiveSetup({ bars: trend(MIN_SETUP_BARS - 1, 100, 1, 2), interval: "1D", market: "US", decimals: 2 })).toBeNull();
     expect(setupSummary({ mode: "SCALP", bias: "LONG", slPct: -0.4, tp1Pct: 0.7, tp2Pct: 1.2 })).toBe("SCALP · LONG · SL −0.4% · TP1 +0.7% · TP2 +1.2%");
+  });
+});
+
+describe("Multi-Timeframe & arah manual", () => {
+  it("higherTimeframeFor: 1m→15m, 5m/15m→1H, 30m→4H, 1H/4H→1D, 1D→1W, 1W→null", () => {
+    const expected: Record<ChartInterval, ChartInterval | null> = { "1m": "15m", "5m": "1H", "15m": "1H", "30m": "4H", "1H": "1D", "4H": "1D", "1D": "1W", "1W": null };
+    for (const [iv, htf] of Object.entries(expected)) expect(higherTimeframeFor(iv as ChartInterval), iv).toBe(htf);
+  });
+
+  it("biasOverride LONG/SHORT membalik posisi SL dan TP1/TP2 dengan ATR & fraksi tick yang sama", () => {
+    const bars = trend(80, 3_000, 4, 40); // bias lokal LONG
+    const base = { bars, interval: "15m" as const, market: "IDX" as const, decimals: 0 };
+    const auto = computeAdaptiveSetup({ ...base, biasOverride: "AUTO" })!;
+    const long = computeAdaptiveSetup({ ...base, biasOverride: "LONG" })!;
+    const short = computeAdaptiveSetup({ ...base, biasOverride: "SHORT" })!;
+    expect(auto).toMatchObject({ bias: "LONG", autoBias: "LONG", biasOverridden: false });
+    expect(long).toMatchObject({ bias: "LONG", biasOverridden: true, stopLoss: auto.stopLoss, target1: auto.target1, target2: auto.target2 });
+    expect(short).toMatchObject({ bias: "SHORT", autoBias: "LONG", biasOverridden: true, entry: auto.entry, atr: auto.atr });
+    expect(short.stopLoss).toBeGreaterThan(short.entry);
+    expect(short.target1).toBeLessThan(short.entry);
+    expect(short.target2).toBeLessThan(short.target1);
+    expect(short.slPct).toBeGreaterThan(0);
+    expect(short.tp2Pct).toBeLessThan(0);
+    // Jarak sama (dalam toleransi 1 tick) karena ATR & multiplier sama.
+    expect(Math.abs(short.stopLoss - short.entry - (long.entry - long.stopLoss))).toBeLessThanOrEqual(10);
+    expect(Math.abs(short.entry - short.target2 - (long.target2 - long.entry))).toBeLessThanOrEqual(10);
+    for (const p of [short.entry, short.stopLoss, short.target1, short.target2]) expect(isValidIdx(p), String(p)).toBe(true);
+    // Override LONG pada tren turun.
+    const down = computeAdaptiveSetup({ bars: trend(80, 300, -1, 4), interval: "1H", market: "US", decimals: 2, biasOverride: "LONG" })!;
+    expect(down.autoBias).toBe("SHORT");
+    expect(down.stopLoss).toBeLessThan(down.entry);
+    expect(down.target2).toBeGreaterThan(down.target1);
+  });
+
+  it("evaluateMtfAlignment: ALIGNED, COUNTER_TREND, null", () => {
+    expect(evaluateMtfAlignment("LONG", "LONG")).toBe("ALIGNED");
+    expect(evaluateMtfAlignment("SHORT", "SHORT")).toBe("ALIGNED");
+    expect(evaluateMtfAlignment("SHORT", "LONG")).toBe("COUNTER_TREND");
+    expect(evaluateMtfAlignment("LONG", "SHORT")).toBe("COUNTER_TREND");
+    expect(evaluateMtfAlignment("LONG", null)).toBeNull();
+    // Contoh nyata: 15m turun (SHORT) di dalam tren 1H naik (LONG) → counter-trend.
+    const ltf = computeAdaptiveSetup({ bars: trend(60, 2_400, -1, 3), interval: "15m", market: "US", decimals: 2 })!;
+    expect(evaluateMtfAlignment(ltf.bias, localBias(trend(60, 2_000, 5, 10)))).toBe("COUNTER_TREND");
   });
 });

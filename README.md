@@ -248,6 +248,14 @@ Chart menggambar 4 garis (Entry biru solid, SL merah dashed, TP1 hijau dashed, T
 mis. `SCALP · LONG · SL −0.4% · TP1 +0.7% · TP2 +1.2%` dan pemilih Auto / Scalp / Intraday / Swing (tersimpan).
 Butuh minimal 22 bar. Level aktif juga dipakai kartu level dan Position Sizer di panel detail aset.
 
+**Multi-Timeframe & arah manual.** Pemilih arah **Auto / LONG / SHORT** di legend memaksa arah level (buy on dip / sell on
+rally) dengan ATR dan fraksi tick timeframe aktif; Auto = bias lokal. Saat Auto Setup aktif, chart juga mengambil OHLC
+timeframe besar (`higherTimeframeFor`: 1m→15m, 5m/15m→1H, 30m→4H, 1H/4H→1D, 1D→1W, 1W→tidak ada) dengan range default
+HTF lewat `useOhlc` (cache client 60 detik), lalu membandingkan arah setup dengan `localBias` HTF
+(`evaluateMtfAlignment`). Badge hijau **ALIGNED · HTF 1H LONG** bila searah, amber **COUNTER-TREND · HTF 1H LONG** bila
+berlawanan (dengan tooltip). Selama Bar Replay hanya candle HTF yang sudah tutup sebelum bar terakhir yang dipakai.
+Arah manual tersimpan dan langsung memperbarui garis chart serta Position Sizer.
+
 ### Position Sizing & Lot (`src/lib/quant/positionSizing.ts`, `PositionSizerCard.tsx`)
 
 Qty = (modal × risiko%) ÷ rugi per unit bila kena SL (termasuk fee beli & jual), dibatasi saldo (`cappedByCapital`).
@@ -338,4 +346,4 @@ beli/jual, lot 100 IDX, SL menang bila SL & TP di candle yang sama, KPI dan equi
 (BUY/SELL, lot 100, fee, SL/TP otomatis, rekap Win/Loss), `compareAllStrategies`, range default baru, batch `endTime`
 Binance + penggabungan tanpa duplikasi, dan parser stream kline. Fase 9 menambah test Auto Setup adaptif (SCALP vs SWING,
 fraksi BEI, override), position sizing (lot 100, batas saldo, fee, net TP1/TP2/SL), dan analytics jurnal (KPI, breakdown,
-CSV, konversi trade replay).
+CSV, konversi trade replay). Juga `higherTimeframeFor`, override arah LONG/SHORT, dan `evaluateMtfAlignment`.

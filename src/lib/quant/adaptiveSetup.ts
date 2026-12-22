@@ -13,6 +13,36 @@ import { idxTickSize, roundToTick } from "./ticks";
 export type SetupMode = "SCALP" | "INTRADAY" | "SWING";
 export type SetupModeOverride = "AUTO" | SetupMode;
 export type SetupBias = "LONG" | "SHORT";
+export type SetupBiasOverride = "AUTO" | SetupBias;
+export type MtfAlignment = "ALIGNED" | "COUNTER_TREND";
+
+export const SETUP_BIAS_LABEL: Record<SetupBiasOverride, string> = { AUTO: "Auto", LONG: "LONG", SHORT: "SHORT" };
+
+/** Higher timeframe untuk cek searah tren: 1m→15m, 5m/15m→1H, 30m→4H, 1H/4H→1D, 1D→1W, 1W→tidak ada. */
+export function higherTimeframeFor(interval: ChartInterval): ChartInterval | null {
+  switch (interval) {
+    case "1m":
+      return "15m";
+    case "5m":
+    case "15m":
+      return "1H";
+    case "30m":
+      return "4H";
+    case "1H":
+    case "4H":
+      return "1D";
+    case "1D":
+      return "1W";
+    default:
+      return null;
+  }
+}
+
+/** Bandingkan arah setup aktif dengan bias timeframe besar; `null` bila bias HTF belum diketahui. */
+export function evaluateMtfAlignment(setupBias: SetupBias, htfBias: SetupBias | null): MtfAlignment | null {
+  if (!htfBias) return null;
+  return setupBias === htfBias ? "ALIGNED" : "COUNTER_TREND";
+}
 
 /** Kelipatan ATR14 untuk SL, TP1, dan TP2 per mode. */
 export const SETUP_MULTIPLIERS: Record<SetupMode, { sl: number; tp1: number; tp2: number }> = {
@@ -38,11 +68,17 @@ export interface AdaptiveSetupInput {
   market: MarketCode;
   decimals: number;
   modeOverride?: SetupModeOverride;
+  /** `LONG`/`SHORT` memaksa arah level (mis. buy on dip / sell on rally); `AUTO` = bias lokal EMA9/EMA21. */
+  biasOverride?: SetupBiasOverride;
 }
 
 export interface AdaptiveSetup {
   mode: SetupMode;
+  /** Arah level yang dipakai (bias lokal, atau override manual). */
   bias: SetupBias;
+  /** Bias lokal EMA9/EMA21 dari bar aktif (sebelum override). */
+  autoBias: SetupBias;
+  biasOverridden: boolean;
   entry: number;
   stopLoss: number;
   target1: number;
@@ -82,8 +118,10 @@ export function computeAdaptiveSetup(input: AdaptiveSetupInput): AdaptiveSetup |
   const { bars, interval, market, decimals } = input;
   if (bars.length < MIN_SETUP_BARS) return null;
   const a = atr(bars, 14).at(-1);
-  const bias = localBias(bars);
-  if (a == null || !(a > 0) || !bias) return null;
+  const autoBias = localBias(bars);
+  if (a == null || !(a > 0) || !autoBias) return null;
+  const biasOverridden = input.biasOverride === "LONG" || input.biasOverride === "SHORT";
+  const bias: SetupBias = biasOverridden ? (input.biasOverride as SetupBias) : autoBias;
   const mode = !input.modeOverride || input.modeOverride === "AUTO" ? modeForInterval(interval) : input.modeOverride;
   const m = SETUP_MULTIPLIERS[mode];
   const dir = bias === "LONG" ? 1 : -1;
@@ -107,6 +145,8 @@ export function computeAdaptiveSetup(input: AdaptiveSetupInput): AdaptiveSetup |
   return {
     mode,
     bias,
+    autoBias,
+    biasOverridden,
     entry,
     stopLoss,
     target1,
