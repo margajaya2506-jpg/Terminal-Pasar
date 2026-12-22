@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Brain, Loader2, Star } from "lucide-react";
+import { ArrowUpRight, Bot, Brain, Loader2, Star } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { MARKET_META, getQuantProfile, type Asset, type QuantSubScores } from "@/data/mockMarketData";
 import { useAsset } from "@/hooks/useMarketData";
@@ -16,6 +16,8 @@ import { useMarketRegime } from "@/hooks/useMarketRegime";
 import { evaluateDecision } from "@/lib/quant/decisionGate";
 import { DecisionCard } from "./DecisionCard";
 import { PositionSizerCard } from "./PositionSizerCard";
+import { FundamentalCard } from "./FundamentalCard";
+import { useAiAnalystStore } from "@/store/useAiAnalystStore";
 
 const SUB_SCORE_ORDER: (keyof QuantSubScores)[] = ["trend", "momentum", "volatility", "volume"];
 
@@ -133,13 +135,24 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
             </p>
             <p className="truncate text-[11px] text-muted">{asset.sector}</p>
           </div>
-          <button
-            type="button"
-            onClick={() => onOpenChart(asset)}
-            className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-line-strong px-2 text-xs font-medium text-fg hover:border-accent hover:text-accent"
-          >
-            <ArrowUpRight className="h-3.5 w-3.5" /> Chart
-          </button>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <button
+              type="button"
+              onClick={() => onOpenChart(asset)}
+              className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-line-strong px-2 text-xs font-medium text-fg hover:border-accent hover:text-accent"
+            >
+              <ArrowUpRight className="h-3.5 w-3.5" /> Chart
+            </button>
+            <button
+              type="button"
+              onClick={() => useAiAnalystStore.getState().openModal("asset", activeKey)}
+              data-testid="open-ai-analyst"
+              title="Ringkasan riset AI untuk aset ini"
+              className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-line-strong px-2 text-xs font-medium text-fg hover:border-accent hover:text-accent"
+            >
+              <Bot className="h-3.5 w-3.5" /> AI Analyst
+            </button>
+          </div>
         </div>
         <div className="flex items-baseline gap-2">
           <span className="num text-2xl font-semibold text-fg">{formatPrice(asset, asset.last)}</span>
@@ -222,6 +235,7 @@ export function AssetDetailPanel({ onOpenChart }: { onOpenChart: (asset: Asset) 
       <DecisionCard decision={decision} moneyFlow={moneyFlow} currency={asset.currency} sourceLabel={liveLabel ?? "Quant harian"} onOpenBandar={() => setBandarOpen(true)} combo={liveQuant?.combo ?? null} />
 
       <PositionSizerCard asset={asset} levels={levels} sourceLabel={liveLabel ?? "Quant harian"} />
+      <FundamentalCard asset={asset} />
       <BandarCalculatorModal open={bandarOpen} onClose={() => setBandarOpen(false)} symbol={asset.symbol} currentPrice={asset.last > 0 ? asset.last : null} />
 
       {/* Key quant stats */}

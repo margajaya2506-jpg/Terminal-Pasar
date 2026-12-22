@@ -7,6 +7,7 @@ import { MarketRegimeBanner } from "./MarketRegimeBanner";
 import { MarketSectionRenderer } from "./MarketSectionRenderer";
 import { ScopePills } from "./ScopePills";
 import { SympathyPanel } from "./sections/SympathyPanel";
+import { NewsSentimentPanel } from "./sections/NewsSentimentPanel";
 import { TerminalFooter } from "./TerminalFooter";
 
 interface MarketsViewProps {
@@ -52,6 +53,7 @@ export function MarketsView({ scope, activeKey, onScopeChange, onSelect, onOpenC
       </div>
 
       {(scope === "ALL" || scope === "IDX") && <SympathyPanel onSelect={onSelect} onOpenChart={onOpenChart} />}
+      {(scope === "ALL" || scope === "IDX" || scope === "US") && <NewsSentimentPanel scope={scope} activeKey={activeKey ?? null} onSelect={onSelect} />}
 
       <TerminalFooter currentScope={scope} onScopeChange={onScopeChange} onOpenSuperchart={onOpenSuperchart} />
     </div>

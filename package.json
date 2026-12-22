@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "scan:eod": "node scripts/eod-scan.mjs"
+    "scan:eod": "node scripts/eod-scan.mjs",
+    "telegram:digest": "node scripts/telegram-digest.mjs"
   },
   "dependencies": {
     "lightweight-charts": "^5.4.0",

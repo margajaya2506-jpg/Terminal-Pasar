@@ -6,6 +6,7 @@ import { TopHeader } from "@/components/header/TopHeader";
 import { MarketsView } from "@/components/markets/MarketsView";
 import { CommandPalette } from "@/components/modals/CommandPalette";
 import { SignInModal } from "@/components/modals/SignInModal";
+import { AiAnalystModal } from "@/components/modals/AiAnalystModal";
 import { RightSidebar } from "@/components/sidebar/RightSidebar";
 import { SidebarRail } from "@/components/sidebar/SidebarRail";
 import { SuperchartView } from "@/components/superchart/SuperchartView";
@@ -119,6 +120,7 @@ export function TerminalShell() {
 
       <CommandPalette onSelect={handleSearchSelect} />
       <SignInModal />
+      <AiAnalystModal />
     </div>
   );
 }

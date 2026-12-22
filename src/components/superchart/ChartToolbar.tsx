@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { AreaChart, CandlestickChart, ChevronDown, FlaskConical, History, Layers, Plus, Triangle, Users, Zap } from "lucide-react";
+import { AreaChart, Bot, CandlestickChart, ChevronDown, FlaskConical, History, Layers, Plus, Triangle, Users, Zap } from "lucide-react";
+import { useAiAnalystStore } from "@/store/useAiAnalystStore";
 import { Badge } from "@/components/ui/Badge";
 import { CHART_INTERVALS, MARKET_META, type Asset, type ChartInterval } from "@/data/mockMarketData";
 import { SoundButton, SoundPopover } from "./SoundControl";
@@ -161,6 +162,9 @@ export function ChartToolbar(props: ChartToolbarProps) {
             <Users className="h-3.5 w-3.5" /> Bandar
           </ToolButton>
         )}
+        <ToolButton onClick={() => useAiAnalystStore.getState().openModal("asset", asset ? `${asset.market}:${asset.symbol}` : null)} title="AI Analyst: ringkasan riset & pembaca laporan keuangan">
+          <Bot className="h-3.5 w-3.5" /> AI Analyst
+        </ToolButton>
         <span className="ml-auto" />
         <SoundButton open={soundOpen} onToggle={() => setSoundOpen((o) => !o)} />
       </div>

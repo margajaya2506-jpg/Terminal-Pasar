@@ -1,0 +1,39 @@
+name: Telegram Laporan Pagi
+
+# Kirim ringkasan EOD terakhir ke Telegram setiap pagi hari kerja.
+# Secrets repository: TELEGRAM_BOT_TOKEN dan TELEGRAM_CHAT_ID. Tanpa secrets, skrip keluar 0 dengan pesan informatif.
+on:
+  schedule:
+    # 01:15 UTC = 08:15 WIB, Senin–Jumat.
+    - cron: "15 1 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-digest
+  cancel-in-progress: true
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Kirim laporan pagi
+        run: npm run telegram:digest
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

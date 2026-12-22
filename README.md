@@ -35,6 +35,15 @@ Salin `.env.example` ke `.env.local`.
 | `FRED_API_KEY` | Yield US Treasury 10Y/5Y/1Y harian dari FRED untuk modul Bond Yields. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Kredensial OAuth Google (lihat [Google Sign-In](#google-sign-in-produksi)). |
 | `AUTH_SECRET` | Rahasia sesi untuk Auth.js saat Google OAuth diaktifkan. |
+| `GEMINI_API_KEY` (+ `GEMINI_MODEL`) | AI Analyst via Google Gemini (prioritas pertama). |
+| `OPENAI_API_KEY` (+ `OPENAI_BASE_URL`, `OPENAI_MODEL`) | AI Analyst via OpenAI atau endpoint kompatibel (prioritas kedua). |
+| `ANTHROPIC_API_KEY` (+ `ANTHROPIC_MODEL`) | AI Analyst via Claude API (prioritas ketiga; default `claude-opus-5-6`). |
+| `TELEGRAM_BOT_TOKEN` | Token bot dari @BotFather untuk webhook dan laporan pagi. |
+| `TELEGRAM_CHAT_ID` | Chat/grup tujuan laporan pagi (skrip & GitHub Actions). |
+| `TELEGRAM_WEBHOOK_SECRET` | Dicocokkan dengan header `x-telegram-bot-api-secret-token` (sangat disarankan). |
+
+Semua variabel di atas opsional. Tanpa API key AI, AI Analyst tetap jalan dalam Mode Analis Kuantitatif Lokal; tanpa
+token Telegram, webhook membalas JSON status dan skrip laporan pagi keluar dengan kode 0.
 
 ## Fitur per fase
 
@@ -63,6 +72,10 @@ Salin `.env.example` ke `.env.local`.
 - **Fase 11 · Combo, sympathy & EOD scan:** Sinyal Combo 4-Way (aliran uang, volume, teknikal, relative strength),
   Sympathy Screener 10 grup saham IDX, universe 96 saham, skrip `npm run scan:eod` + workflow GitHub Actions harian,
   dan filter Keputusan / Aliran Uang / Combo di screener.
+- **Fase 12 · Fundamental, dividen & berita:** dividen 5 tahun, yield TTM, split, rata-rata penurunan ex-date, snapshot
+  PER/PBV/ROE/DER dengan label MENARIK/WAJAR/MAHAL, dan Radar Berita RSS dengan skor sentimen ID/EN.
+- **Fase 13 · AI Analyst & Bot Telegram:** ringkasan riset per emiten dan pembaca laporan keuangan (LLM opsional, mode
+  lokal deterministik tanpa key), webhook bot Telegram `/cek`, `/top10`, `/pasar`, dan laporan pagi terjadwal.
 
 ## Arsitektur
 
@@ -129,6 +142,10 @@ Saat simbol dipilih di Markets, `m` dan `s` ikut ditulis ke URL supaya link bisa
 | `GET /api/market/ohlc?m=CRYPTO&s=BTCUSDT&iv=1m&range=5D&endTime=…` | 10 mnt (gagal 15 dtk) | Batch histori lama Binance |
 | `GET /api/market/quant?m=IDX&s=BBCA` | 5 mnt | Quant Engine dari OHLC harian 1Y |
 | `GET /api/market/macro` | 15 mnt (cadangan 2 mnt) | Bond yields, ekonomi global, earnings, IPO, kalender ekonomi |
+| `GET /api/market/fundamentals?market=IDX&symbol=BBCA` | 6 jam (gagal total tidak di-cache) | Dividen, split, PER/PBV/ROE/DER, label valuasi |
+| `GET /api/market/news?scope=IDX&symbol=BBCA` | 10 mnt | Berita RSS + sentimen + tag ticker |
+| `POST /api/ai/analyze` | — | AI Analyst (`mode: "asset"` atau `"financials"`) |
+| `POST /api/telegram/webhook` | — | Webhook bot Telegram (`GET` = status konfigurasi) |
 | `GET /api/auth/config` | — | `{ local: true, google: boolean }` |
 
 ### `/api/market/quotes`
@@ -415,6 +432,69 @@ modal, sizing, fee, SL/TP, dan lot yang sama, urut Net Profit % tertinggi. Tombo
 membuka tab **Perbandingan** (Strategi, Trade, W/L, Win Rate, Profit Factor, Net Profit %, Max DD %); klik baris memilih
 strategi itu dan menampilkan marker-nya di chart.
 
+### Dividen & aksi korporasi (`src/lib/market/corporateActions.ts`)
+
+Chart Yahoo `range=5y&interval=1d&events=div,split` (tanpa crumb). `extractCorporateActions(chartJson, currentPrice)`
+menghasilkan daftar dividen (ex-date, nominal, yield terhadap close H-1, perubahan close H-1 → ex-date), `ttmDividend`,
+`dividendYieldPct`, `frequencyPerYear`, `lastExDate`, `avgExDateDropPct`, dan riwayat split (tanggal & rasio). Tanpa
+dividen/split, daftar kosong dan metrik `null`.
+
+### Snapshot fundamental (`src/lib/market/fundamentals.ts`, `FundamentalCard.tsx`)
+
+`quoteSummary` Yahoo (modul `summaryDetail`, `defaultKeyStatistics`, `financialData`, `price`) dengan cookie + crumb
+ringan (timeout 6 detik). Bila diblokir, respons tetap berisi aksi korporasi dengan `fundamentals: null`, tanpa angka
+perkiraan. `evaluateFundamentalHealth` memberi label edukatif lintas sektor: PER ≤ 12 / PBV ≤ 1,5 dianggap murah,
+PER > 25 / PBV > 3 mahal; MENARIK bila ada sinyal murah tanpa sinyal mahal dengan laba positif dan ROE ≥ 10% (bila
+diketahui); MAHAL bila sinyal mahal tanpa sinyal murah atau laba negatif; BELUM TERSEDIA bila PER & PBV kosong. Bendera
+kualitas: ROE, DER > 1,5×, margin bersih. Kartu tampil di panel aset untuk saham IDX & US, dengan tabel lipat riwayat
+dividen & split.
+
+### Radar Berita & Sentimen (`src/lib/news/`, `NewsSentimentPanel.tsx`)
+
+Parser RSS 2.0 & Atom murni TypeScript: tag HTML dibuang, entitas di-decode, link hanya `http:`/`https:`. Sumber:
+CNBC Indonesia (Market), Kontan (Investasi), Yahoo Finance (umum dan per simbol), diambil paralel dengan
+`Promise.allSettled` dan timeout 6 detik per sumber; sumber yang gagal dilewati. Skor sentimen dari leksikon ID + EN
+dengan negasi ("tidak", "not", …): skor ≥ 1 POSITIF, ≤ −1 NEGATIF. Ticker dicocokkan dengan `IDX_UNIVERSE` dan aset
+aktif secara aman: kode harus huruf besar dan utuh, kode yang juga kata umum (BUKA, EMAS, …) perlu konteks seperti
+`(BUKA)`, `BUKA.JK`, atau `saham BUKA`. Panel di Markets (scope ALL, IDX, US): bar proporsi sentimen, filter
+Semua/Positif/Negatif/Aset Aktif, tag ticker yang membuka panel aset, dan link eksternal `rel="noopener noreferrer"`.
+URL RSS publik dapat berubah sewaktu-waktu; ubah `NEWS_SOURCES` di `src/lib/news/service.ts` bila perlu.
+
+### AI Analyst (`src/lib/ai/analyst.ts`, `AiAnalystModal.tsx`)
+
+Tombol **AI Analyst** di panel aset dan toolbar Supercharts membuka modal dua tab. **AI Report Emiten** mengirim konteks
+nyata aset (harga, Quant Profile, Money Flow, Decision Gate, Combo 4-Way, fundamental & dividen, judul berita terkait,
+level Auto Setup/Quant) ke `POST /api/ai/analyze`. **Pembaca Laporan Keuangan** menerima teks/tabel yang ditempel
+(format angka Indonesia & Inggris, satuan T/M/jt, `(123)` negatif, kolom periode berjalan & pembanding) atau tombol
+**Muat Contoh** (angka fiktif), lalu menghitung net margin, ROE, DER, rasio utang terhadap aset, pertumbuhan pendapatan
+& laba, dan kas operasi terhadap laba.
+
+Provider dipilih dari env var server: `GEMINI_API_KEY` → `OPENAI_API_KEY` → `ANTHROPIC_API_KEY` (REST `fetch`, tanpa
+paket SDK). Prompt meminta JSON dan hanya memakai data yang dikirim; judul berita ditandai sebagai kutipan, bukan
+instruksi. Tanpa key, atau bila panggilan gagal/ditolak, hasilnya **Mode Analis Kuantitatif Lokal** yang deterministik.
+Format keluaran: Ringkasan Eksekutif, Kekuatan Utama, Risiko & Perhatian, Rencana Level (Entry/SL/TP), Disclaimer
+Edukatif.
+
+### Bot Telegram (`src/lib/telegram/`, `/api/telegram/webhook`, `scripts/telegram-digest.mjs`)
+
+Perintah: `/start`, `/help`, `/pasar` (mode pasar & sebaran status), `/top10`, `/cek KODE` (harga, status
+LAYAK/TUNGGU/HINDARI, aliran uang, Combo 4-Way, Entry/SL/TP1, risiko %, R:R). Data dari `public/data/eod-screener.json`;
+kode yang tidak ada di EOD dihitung dari OHLC harian live. Laporan pagi (`npm run telegram:digest`, atau
+`-- --dry-run` untuk melihat pesan tanpa mengirim) berisi mode pasar IHSG, top LAYAK, top AKUMULASI / COMBO 4/4, dan
+disclaimer. `.github/workflows/telegram-digest.yml` menjalankannya Senin–Jumat 08:15 WIB (`15 1 * * 1-5` UTC) dan lewat
+`workflow_dispatch`.
+
+Aktivasi singkat:
+1. Buat bot di Telegram lewat @BotFather (`/newbot`) dan salin token-nya.
+2. Kirim satu pesan ke bot (atau tambahkan bot ke grup), lalu ambil `chat.id` dari
+   `https://api.telegram.org/bot<TOKEN>/getUpdates`.
+3. Di Vercel, isi `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_WEBHOOK_SECRET` (string acak), lalu deploy ulang.
+4. Daftarkan webhook sekali: `https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://domain-anda/api/telegram/webhook&secret_token=<SECRET>`.
+5. Untuk laporan pagi, tambahkan secrets repository GitHub `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_CHAT_ID`.
+
+Tanpa `TELEGRAM_WEBHOOK_SECRET`, siapa pun yang tahu URL webhook bisa memicu balasan bot, jadi isi secret saat webhook
+aktif.
+
 ### `/api/market/macro`
 
 ```
@@ -490,4 +570,8 @@ di candle yang sama), `lockSetup`/`unlockSetup` per `${assetKey}:${interval}` (m
 stream yang sudah tutup. Kotak posisi menambah test
 `updateSetupLevel` (geser keempat level LONG & SHORT, fraksi BEI, anti-terbalik, R:R & persen ulang). Efek suara menambah test
 `soundFx` (aman tanpa AudioContext, tidak bunyi saat mati/volume 0, oscillator & amplop ketujuh efek dengan AudioContext
-tiruan, `resume()` saat suspended, edge-trigger transisi status, suara tutup posisi replay) dan `useSoundStore`.
+tiruan, `resume()` saat suspended, edge-trigger transisi status, suara tutup posisi replay) dan `useSoundStore`. Fase 12–13 menambah test
+aksi korporasi (dividen, TTM, yield, frekuensi, penurunan ex-date, split, data kosong), fundamental (parser quoteSummary,
+label valuasi, service dengan crumb tiruan dan saat diblokir), RSS (RSS 2.0, Atom, CDATA, entitas, link tidak aman),
+sentimen & ticker, AI Analyst (mode lokal, pembaca laporan keuangan, prompt, pemilihan provider dengan fetch tiruan), dan
+format Telegram (laporan pagi, `/cek`, `/top10`, `/pasar`, webhook dan secret).
