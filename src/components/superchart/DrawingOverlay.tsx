@@ -25,12 +25,15 @@ import { newDrawingId, useDrawingStore } from "@/store/useDrawingStore";
 import { useTerminalStore } from "@/store/useTerminalStore";
 import { CHART_THEMES } from "@/components/charts/LightweightChart";
 import type { ChartEngine } from "./ChartCanvas";
+import { useSyncRemeasure } from "./remeasure";
 
 interface DrawingOverlayProps {
   engine: ChartEngine | null;
   bars: OhlcBar[];
   assetKey: string;
   decimals: number;
+  /** Berubah saat Reset / Log / Auto / jumlah bar berubah → paksa ukur ulang koordinat. */
+  syncKey?: string;
 }
 
 const EMPTY: Drawing[] = [];
@@ -41,7 +44,7 @@ const isTyping = (t: EventTarget | null) =>
  * Lapisan SVG di atas pane harga. Gambar disimpan dalam koordinat data (time, price) dan
  * dikonversi ke piksel lewat time scale (indeks logis) & price series, sehingga ikut pan/zoom.
  */
-export function DrawingOverlay({ engine, bars, assetKey, decimals }: DrawingOverlayProps) {
+export function DrawingOverlay({ engine, bars, assetKey, decimals, syncKey }: DrawingOverlayProps) {
   const drawings = useDrawingStore((s) => s.docs[assetKey]?.drawings ?? EMPTY);
   const tool = useDrawingStore((s) => s.tool);
   const magnet = useDrawingStore((s) => s.magnet);
@@ -141,6 +144,14 @@ export function DrawingOverlay({ engine, bars, assetKey, decimals }: DrawingOver
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [engine, needsSync]);
+
+  // Reset / Log / Auto: paksa ukur ulang dalam 2 frame + timer cadangan.
+  useSyncRemeasure(syncKey, !!engine, () => {
+    if (!engine) return;
+    const pane = engine.chart.paneSize(0);
+    setSize((s) => (s.width === pane.width && s.height === pane.height ? s : { width: pane.width, height: pane.height }));
+    setTick((t) => t + 1);
+  });
 
   // Klik area kosong chart (mode cursor) → lepas pilihan.
   useEffect(() => {

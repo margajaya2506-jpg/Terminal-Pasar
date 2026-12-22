@@ -9,6 +9,7 @@ import { cn } from "@/lib/cn";
 import { mergeAsset } from "@/lib/market/mergeAsset";
 import { resolveAssetMeta } from "@/lib/market/symbols";
 import type { NewsItem, NewsScope } from "@/lib/news/service";
+import { summarizeNewsSources } from "@/lib/news/sourceStatus";
 import type { NewsSentiment } from "@/lib/news/sentiment";
 import { useMarketStore } from "@/store/useMarketStore";
 
@@ -58,7 +59,7 @@ export function NewsSentimentPanel({ scope, activeKey, onSelect }: NewsSentiment
     const meta = resolveAssetMeta(market, symbol);
     if (meta) onSelect(mergeAsset(meta, quotes[key]));
   };
-  const okSources = data?.sources.filter((s) => s.ok).length ?? 0;
+  const sourceSummary = data ? summarizeNewsSources(data.sources, data.sourcesFailed) : null;
 
   return (
     <section className="rounded-md border border-line bg-panel" data-testid="news-panel" aria-label="Radar Berita & Sentimen">
@@ -89,14 +90,26 @@ export function NewsSentimentPanel({ scope, activeKey, onSelect }: NewsSentiment
         </div>
         <p className="num text-[10px] text-muted" data-testid="news-counts">
           <span className="text-up">{counts.POSITIF} positif</span> · {counts.NETRAL} netral · <span className="text-down">{counts.NEGATIF} negatif</span>
-          {data && ` · ${okSources}/${data.sources.length} sumber`}
+          {sourceSummary && (
+            <>
+              {" · "}
+              <span
+                title={sourceSummary.title}
+                data-testid="news-sources"
+                data-failed={sourceSummary.failedNames.length}
+                className={cn("cursor-help underline decoration-dotted underline-offset-2", sourceSummary.failedNames.length > 0 && "text-warn")}
+              >
+                {sourceSummary.ok}/{sourceSummary.total} sumber
+              </span>
+            </>
+          )}
         </p>
       </div>
 
       <ul className="scrollbar-thin max-h-80 divide-y divide-line overflow-y-auto" data-testid="news-list">
         {items.length === 0 && (
           <li className="px-3 py-3 text-[11px] text-muted" data-testid="news-empty">
-            {loading ? "Memuat berita…" : error && !data ? "Berita belum bisa dimuat." : filter === "ACTIVE" ? "Belum ada berita yang menyebut aset aktif." : data && okSources === 0 ? "Sumber RSS sedang tidak bisa dijangkau." : "Tidak ada berita untuk filter ini."}
+            {loading ? "Memuat berita…" : error && !data ? "Berita belum bisa dimuat." : filter === "ACTIVE" ? "Belum ada berita yang menyebut aset aktif." : sourceSummary && sourceSummary.ok === 0 ? "Sumber RSS sedang tidak bisa dijangkau." : "Tidak ada berita untuk filter ini."}
           </li>
         )}
         {items.map((n) => (

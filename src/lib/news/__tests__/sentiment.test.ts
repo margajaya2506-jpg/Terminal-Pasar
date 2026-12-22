@@ -96,6 +96,7 @@ describe("buildNewsItems & getNews", () => {
     expect(r.counts).toEqual({ POSITIF: 1, NETRAL: 0, NEGATIF: 1 });
     expect(r.items.every((i) => i.tickers.includes("IDX:BBCA"))).toBe(true);
     expect(r.sources.find((s) => s.id === "kontan-investasi")).toMatchObject({ ok: false, error: "HTTP 503" });
+    expect(r.sourcesFailed).toEqual(["Kontan · Investasi"]);
     expect(calls).toContain(yahooSymbolFeedUrl("BBCA.JK"));
     expect(calls.some((u) => u.includes("rssindex"))).toBe(false); // scope IDX tidak memuat feed umum Yahoo
     const n = calls.length;

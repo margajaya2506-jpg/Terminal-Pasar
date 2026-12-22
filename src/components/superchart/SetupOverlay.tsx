@@ -8,6 +8,7 @@ import { formatNumber } from "@/lib/format";
 import { updateSetupLevel, type AdaptiveSetup, type SetupLevelField } from "@/lib/quant/adaptiveSetup";
 import { cn } from "@/lib/cn";
 import type { ChartEngine } from "./ChartCanvas";
+import { useSyncRemeasure } from "./remeasure";
 
 interface SetupOverlayProps {
   engine: ChartEngine | null;
@@ -22,6 +23,8 @@ interface SetupOverlayProps {
   onPreview?: (setup: AdaptiveSetup | null) => void;
   /** Dipanggil sekali saat drag dilepas bila level berubah. */
   onCommit?: (setup: AdaptiveSetup) => void;
+  /** Berubah saat Reset / Log / Auto / jumlah bar berubah → paksa ukur ulang koordinat. */
+  syncKey?: string;
 }
 
 export const PROFIT_FILL = "rgba(34, 197, 94, 0.16)";
@@ -50,7 +53,7 @@ const rr = (v: number) => formatNumber(v, v < 10 ? 2 : 1);
  * dari candle acuan sampai tepi kanan area plot. Wrapper & SVG `pointer-events-none` supaya pan/zoom chart tetap bebas;
  * hanya 4 hit-area garis level yang menangkap mouse untuk digeser.
  */
-export function SetupOverlay({ engine, bars, setup, market, decimals, locked = false, editable = true, onPreview, onCommit }: SetupOverlayProps) {
+export function SetupOverlay({ engine, bars, setup, market, decimals, locked = false, editable = true, onPreview, onCommit, syncKey }: SetupOverlayProps) {
   const [size, setSize] = useState(() => (engine ? engine.chart.paneSize(0) : { width: 0, height: 0 }));
   const [, setTick] = useState(0);
   const [drag, setDrag] = useState<{ field: SetupLevelField; base: AdaptiveSetup; draft: AdaptiveSetup } | null>(null);
@@ -126,6 +129,14 @@ export function SetupOverlay({ engine, bars, setup, market, decimals, locked = f
       ro?.disconnect();
     };
   }, [engine, setup]);
+
+  // Reset / Log / Auto mengubah skala harga tanpa event pan/zoom: ukur ulang secara paksa.
+  useSyncRemeasure(syncKey, !!engine && !!setup, () => {
+    if (!engine) return;
+    const pane = engine.chart.paneSize(0);
+    setSize((s) => (s.width === pane.width && s.height === pane.height ? s : { width: pane.width, height: pane.height }));
+    setTick((t) => t + 1);
+  });
 
   /* ---------------- drag level ---------------- */
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SAMPLE_BBCA_BROKER_SUMMARY, analyzeBrokerSummary, parseBrokerSummary, parseNumber, type BrokerRow } from "../bandarCalculator";
+import { SAMPLE_BBCA_BROKER_SUMMARY, SAMPLE_REFERENCE_PRICE, analyzeBrokerSummary, buildSampleBrokerSummary, parseBrokerSummary, parseNumber, type BrokerRow } from "../bandarCalculator";
 
 describe("parseNumber", () => {
   it("format Indonesia & Inggris, sufiks M/B/jt", () => {
@@ -93,5 +93,43 @@ describe("analyzeBrokerSummary", () => {
     expect(s.status).toBe("NORMAL ACCUMULATION");
     expect(s.bandarAvg).toBeGreaterThan(9_000);
     expect(analyzeBrokerSummary([]).status).toBe("NEUTRAL");
+  });
+});
+
+describe("buildSampleBrokerSummary", () => {
+  it("menskalakan BuyAvg/SellAvg ke harga 5.975 dalam fraksi BEI", () => {
+    const text = buildSampleBrokerSummary(5975);
+    const rows = parseBrokerSummary(text).rows;
+    const base = parseBrokerSummary(SAMPLE_BBCA_BROKER_SUMMARY).rows;
+    expect(rows).toHaveLength(8);
+    for (const [i, r] of rows.entries()) {
+      for (const avg of [r.buyAvg, r.sellAvg]) {
+        expect(avg % 25).toBe(0); // fraksi BEI di atas 5.000 = 25
+        expect(Math.abs(avg - 5975)).toBeLessThanOrEqual(60);
+      }
+      expect(r.broker).toBe(base[i].broker);
+      expect(r.buyVal).toBe(base[i].buyVal); // nilai transaksi tidak diubah
+      expect(r.sellVal).toBe(base[i].sellVal);
+    }
+    expect(rows[0].buyAvg).toBe(5975); // BK: 9.125 → tepat harga acuan
+    const a = analyzeBrokerSummary({ symbol: "BBCA", rows }, 5975);
+    expect(a.status).toBe("NORMAL ACCUMULATION");
+    expect(Math.abs(a.bandarAvg! - 5975) / 5975).toBeLessThan(0.01);
+    expect(Math.abs(a.priceVsBandarPct!)).toBeLessThan(1);
+  });
+
+  it("tanpa harga valid kembali ke contoh asli berpatokan 9.125; fraksi kecil tetap valid", () => {
+    expect(SAMPLE_REFERENCE_PRICE).toBe(9_125);
+    expect(buildSampleBrokerSummary()).toBe(SAMPLE_BBCA_BROKER_SUMMARY);
+    expect(buildSampleBrokerSummary(null)).toBe(SAMPLE_BBCA_BROKER_SUMMARY);
+    expect(buildSampleBrokerSummary(0)).toBe(SAMPLE_BBCA_BROKER_SUMMARY);
+    expect(buildSampleBrokerSummary(Number.NaN)).toBe(SAMPLE_BBCA_BROKER_SUMMARY);
+    // Harga sama dengan patokan: hanya dibulatkan ke fraksi 25 (maks. setengah tick).
+    const same = parseBrokerSummary(buildSampleBrokerSummary(9125)).rows;
+    const base = parseBrokerSummary(SAMPLE_BBCA_BROKER_SUMMARY).rows;
+    same.forEach((r, i) => expect(Math.abs(r.buyAvg - base[i].buyAvg)).toBeLessThanOrEqual(12.5));
+    const small = parseBrokerSummary(buildSampleBrokerSummary(1_240)).rows;
+    expect(small.every((r) => r.buyAvg % 5 === 0 && r.sellAvg % 5 === 0)).toBe(true);
+    expect(small[0].buyAvg).toBe(1_240);
   });
 });

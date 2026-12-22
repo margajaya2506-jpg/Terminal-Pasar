@@ -59,7 +59,7 @@ export function SoundPopover({ onClose }: { onClose: () => void }) {
       role="dialog"
       aria-label="Efek suara"
       data-testid="sound-popover"
-      className="absolute top-11 right-2 z-30 w-60 space-y-2.5 rounded-md border border-line-strong bg-panel p-3 text-xs shadow-lg"
+      className="absolute top-11 right-2 z-50 w-60 space-y-2.5 rounded-md border border-line-strong bg-panel p-3 text-xs shadow-lg"
     >
       <label className="flex items-center justify-between gap-2">
         <span className="font-medium text-fg">Efek Suara</span>

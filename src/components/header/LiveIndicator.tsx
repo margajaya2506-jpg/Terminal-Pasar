@@ -2,6 +2,7 @@
 
 import { APP_CONFIG } from "@/config/app.config";
 import { cn } from "@/lib/cn";
+import { describeFailedSymbols } from "@/lib/market/failedSymbols";
 import { useMarketStore, type ClientFeedStatus } from "@/store/useMarketStore";
 
 const VARIANTS: Record<ClientFeedStatus, { label: string; mode: string; dot: string; text: string; pulse: boolean }> = {
@@ -28,7 +29,7 @@ export function LiveIndicator() {
   const status = useMarketStore((s) => s.feedStatus);
   const lastUpdated = useMarketStore((s) => s.lastUpdated);
   const sources = useMarketStore((s) => s.sources);
-  const fallbackCount = useMarketStore((s) => s.fallbackKeys.length);
+  const fallbackKeys = useMarketStore((s) => s.fallbackKeys);
   const staleCount = useMarketStore((s) => s.staleKeys.length);
   const lastError = useMarketStore((s) => s.lastError);
   const v = VARIANTS[status];
@@ -38,7 +39,7 @@ export function LiveIndicator() {
     `Update terakhir: ${formatWib(lastUpdated)}`,
     `Binance: ${conn(sources?.binance)}`,
     `Yahoo Finance: ${conn(sources?.yahoo)}`,
-    fallbackCount > 0 ? `${fallbackCount} simbol gagal diambil di poll terakhir` : null,
+    describeFailedSymbols(fallbackKeys),
     staleCount > 0 ? `${staleCount} simbol menampilkan harga live terakhir` : null,
     lastError ? `Proxy tidak terjangkau: ${lastError}` : null,
   ]

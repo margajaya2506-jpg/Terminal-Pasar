@@ -373,6 +373,8 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
     setResetToken((n) => n + 1);
   };
   const setReplayIndex = useCallback((i: number) => setReplay((r) => (r ? { ...r, index: i } : r)), []);
+  // Reset / Log / Auto / bar baru mengubah sumbu harga → overlay diukur ulang secara paksa.
+  const overlaySyncKey = `${resetToken}|${chart.logScale ? 1 : 0}|${chart.autoScale ? 1 : 0}|${bars.length}`;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -518,8 +520,9 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                 editable={!replayActive}
                 onPreview={(s) => setDragPreview(s ? { lockKey, setup: s } : null)}
                 onCommit={lockPlan}
+                syncKey={overlaySyncKey}
               />
-              <DrawingOverlay engine={engine} bars={chartBars} assetKey={key} decimals={decimals} />
+              <DrawingOverlay engine={engine} bars={chartBars} assetKey={key} decimals={decimals} syncKey={overlaySyncKey} />
             </>
           )}
         </ChartCanvas>

@@ -53,6 +53,8 @@ export interface NewsResponse {
   items: NewsItem[];
   counts: Record<NewsSentiment, number>;
   sources: { id: string; name: string; ok: boolean; count: number; error?: string }[];
+  /** Nama sumber yang gagal dimuat (untuk tooltip badge sumber). */
+  sourcesFailed: string[];
   updatedAt: string;
 }
 
@@ -132,17 +134,19 @@ export async function getNews(scope: NewsScope, symbol: string | null, deps: New
     );
     const counts: Record<NewsSentiment, number> = { POSITIF: 0, NETRAL: 0, NEGATIF: 0 };
     for (const it of items) counts[it.sentiment]++;
+    const sourceStatus = sources.map((s, i) => {
+      const r = settled[i];
+      return r.status === "fulfilled"
+        ? { id: s.id, name: s.name, ok: true, count: r.value.length }
+        : { id: s.id, name: s.name, ok: false, count: 0, error: r.reason instanceof Error ? r.reason.message.slice(0, 80) : "gagal" };
+    });
     return {
       scope,
       symbol: meta?.symbol ?? null,
       items,
       counts,
-      sources: sources.map((s, i) => {
-        const r = settled[i];
-        return r.status === "fulfilled"
-          ? { id: s.id, name: s.name, ok: true, count: r.value.length }
-          : { id: s.id, name: s.name, ok: false, count: 0, error: r.reason instanceof Error ? r.reason.message.slice(0, 80) : "gagal" };
-      }),
+      sources: sourceStatus,
+      sourcesFailed: sourceStatus.filter((s) => !s.ok).map((s) => s.name),
       updatedAt: new Date(now()).toISOString(),
     };
   });

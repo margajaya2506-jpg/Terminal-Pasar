@@ -4,6 +4,8 @@
  * Tipe `BrokerSummarySnapshot` sengaja netral agar mudah diisi dari feed API eksternal nanti.
  */
 
+import { roundToTick } from "./ticks";
+
 export interface BrokerRow {
   broker: string;
   /** Nilai beli (Rp atau mata uang aset). */
@@ -198,3 +200,29 @@ CC\t35.100.000.000\t9.140\t120.000.000.000\t9.130
 KZ\t22.900.000.000\t9.150\t80.000.000.000\t9.125
 YP\t18.300.000.000\t9.120\t49.250.000.000\t9.115
 PD\t12.500.000.000\t9.135\t68.400.000.000\t9.110`;
+
+/** Harga patokan contoh `SAMPLE_BBCA_BROKER_SUMMARY` (BuyAvg broker teratas). */
+export const SAMPLE_REFERENCE_PRICE = 9_125;
+
+const formatIdxInt = (n: number) => Math.round(n).toLocaleString("id-ID", { maximumFractionDigits: 0 });
+
+/**
+ * Contoh broker summary yang kolom BuyAvg & SellAvg-nya diskalakan ke `referencePrice`
+ * (dibulatkan ke fraksi BEI). Tanpa harga valid, kembali ke contoh asli berpatokan 9.125.
+ * BuyVal/SellVal tidak berubah sehingga status akumulasi/distribusi contoh tetap sama.
+ */
+export function buildSampleBrokerSummary(referencePrice?: number | null): string {
+  if (referencePrice == null || !Number.isFinite(referencePrice) || referencePrice <= 0) return SAMPLE_BBCA_BROKER_SUMMARY;
+  const factor = referencePrice / SAMPLE_REFERENCE_PRICE;
+  const scale = (raw: string) => {
+    const n = parseNumber(raw);
+    if (n === null) return raw;
+    return formatIdxInt(Math.max(1, roundToTick(n * factor, "IDX", 0)));
+  };
+  const [header, ...lines] = SAMPLE_BBCA_BROKER_SUMMARY.split("\n");
+  const body = lines.map((line) => {
+    const [broker, buyVal, buyAvg, sellVal, sellAvg] = line.split("\t");
+    return [broker, buyVal, scale(buyAvg), sellVal, scale(sellAvg)].join("\t");
+  });
+  return [header, ...body].join("\n");
+}

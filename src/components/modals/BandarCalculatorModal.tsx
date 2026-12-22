@@ -5,7 +5,7 @@ import { Users, X } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { IconButton } from "@/components/ui/IconButton";
 import { Modal } from "@/components/ui/Modal";
-import { SAMPLE_BBCA_BROKER_SUMMARY, analyzeBrokerSummary, parseBrokerSummary, type BandarStatus, type BrokerNet } from "@/lib/quant/bandarCalculator";
+import { analyzeBrokerSummary, buildSampleBrokerSummary, parseBrokerSummary, type BandarStatus, type BrokerNet } from "@/lib/quant/bandarCalculator";
 import { cn } from "@/lib/cn";
 import { formatNumber, trendClass } from "@/lib/format";
 
@@ -112,7 +112,7 @@ export function BandarCalculatorModal({ open, onClose, symbol, currentPrice }: B
           <button
             type="button"
             onClick={() => {
-              setText(SAMPLE_BBCA_BROKER_SUMMARY);
+              setText(buildSampleBrokerSummary(currentPrice));
               setSample(true);
             }}
             className="h-7 rounded-md border border-line px-2 text-xs text-fg hover:bg-hover"

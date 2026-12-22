@@ -75,7 +75,7 @@ export function ChartToolbar(props: ChartToolbarProps) {
   const closeSound = useCallback(() => setSoundOpen(false), []);
 
   return (
-    <div className="relative z-20 shrink-0">
+    <div className="relative z-40 shrink-0">
       <div className="scrollbar-thin flex h-11 items-center gap-1 overflow-x-auto border-b border-line bg-panel px-2">
         <button
           type="button"
