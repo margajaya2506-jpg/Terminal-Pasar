@@ -31,6 +31,8 @@ import { formatPct } from "@/lib/format";
 import { INDICATOR_MAP } from "@/lib/ta/catalog";
 import { INTERVAL_DEFAULT_RANGE, applyIntervalChange, applyRangePreset, isIntraday } from "@/lib/superchart/rangeInterval";
 import { compareColor, setupLockKey, useChartStore } from "@/store/useChartStore";
+import { triggerSound } from "@/store/useSoundStore";
+import { createProgressTracker } from "@/lib/audio/soundFx";
 import type { BacktestResult } from "@/lib/backtest/types";
 import { BacktestPanel } from "./BacktestPanel";
 import { ChartCanvas, type CompareSeriesInput, type TradeMarker } from "./ChartCanvas";
@@ -230,6 +232,24 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
         : null,
     [lockedSetup, lastBar, displayBars],
   );
+  // Suara transisi status rencana terkunci (edge-triggered): hanya saat status berpindah, tidak saat halaman dimuat,
+  // rencana baru dikunci, atau tiap tick live.
+  const progressTracker = useRef(createProgressTracker());
+  const planId = lockedSetup ? `${lockKey}|${lockedSetup.lockedAt}` : null;
+  const progressStatus = setupProgress?.status ?? null;
+  useEffect(() => {
+    const sound = progressTracker.current.next(planId, progressStatus);
+    if (sound) triggerSound(sound);
+  }, [planId, progressStatus]);
+  const lockPlan = (setup: AdaptiveSetup) => {
+    chart.lockSetup(lockKey, setup);
+    triggerSound("lock");
+  };
+  const unlockPlan = () => {
+    chart.unlockSetup(lockKey);
+    triggerSound("unlock");
+  };
+
   // Pratinjau saat level digeser di chart (label sumbu harga ikut bergerak); disimpan sebagai rencana terkunci saat dilepas.
   const [dragPreview, setDragPreview] = useState<{ lockKey: string; setup: AdaptiveSetup } | null>(null);
   const previewSetup = dragPreview && dragPreview.lockKey === lockKey && activeSetup ? dragPreview.setup : null;
@@ -431,7 +451,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                         options: (Object.keys(SETUP_MODE_LABEL) as SetupModeOverride[]).map((m) => ({ value: m, label: SETUP_MODE_LABEL[m] })),
                         onChange: (v) => {
                           // Mengganti gaya secara sengaja membuka kunci rencana agar level baru bisa dihitung.
-                          if (lockedSetup && v !== chart.setupMode) chart.unlockSetup(lockKey);
+                          if (lockedSetup && v !== chart.setupMode) unlockPlan();
                           chart.setSetupMode(v as SetupModeOverride);
                         },
                       }
@@ -443,7 +463,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                         value: chart.setupBiasOverride,
                         options: (Object.keys(SETUP_BIAS_LABEL) as SetupBiasOverride[]).map((b) => ({ value: b, label: SETUP_BIAS_LABEL[b] })),
                         onChange: (v) => {
-                          if (lockedSetup && v !== chart.setupBiasOverride) chart.unlockSetup(lockKey);
+                          if (lockedSetup && v !== chart.setupBiasOverride) unlockPlan();
                           chart.setSetupBiasOverride(v as SetupBiasOverride);
                         },
                       }
@@ -471,8 +491,8 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                               ? `Kunci Entry/SL/TP1/TP2 dari candle acuan ${anchorLabel(adaptive.anchorTime, interval)} agar tidak ikut bergeser mengikuti harga live.`
                               : "Auto Setup belum punya level untuk dikunci",
                         onToggle: () => {
-                          if (lockedSetup) chart.unlockSetup(lockKey);
-                          else if (adaptive) chart.lockSetup(lockKey, adaptive);
+                          if (lockedSetup) unlockPlan();
+                          else if (adaptive) lockPlan(adaptive);
                         },
                         progress: setupProgress,
                       }
@@ -497,7 +517,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                 locked={lockedSetup !== null}
                 editable={!replayActive}
                 onPreview={(s) => setDragPreview(s ? { lockKey, setup: s } : null)}
-                onCommit={(s) => chart.lockSetup(lockKey, s)}
+                onCommit={lockPlan}
               />
               <DrawingOverlay engine={engine} bars={chartBars} assetKey={key} decimals={decimals} />
             </>

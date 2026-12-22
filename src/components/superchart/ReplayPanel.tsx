@@ -5,6 +5,8 @@ import { BookPlus, History, LogOut, Pause, Play, RotateCcw, SkipForward } from "
 import { Badge } from "@/components/ui/Badge";
 import type { ChartInterval, MarketCode, OhlcBar } from "@/data/types";
 import { replayTradesToJournal } from "@/lib/journal/replay";
+import { closeSoundFor } from "@/lib/audio/soundFx";
+import { triggerSound } from "@/store/useSoundStore";
 import { useJournalStore } from "@/store/useJournalStore";
 import type { ExitReason } from "@/lib/backtest/types";
 import { cn } from "@/lib/cn";
@@ -125,6 +127,16 @@ export function ReplayPanel({ bars, index, onIndexChange, market, symbol, interv
   }, [sim?.trades, sim?.position]);
   useEffect(() => () => onMarkers(null), [onMarkers]);
 
+  // Suara saat posisi tertutup (TP/SL otomatis saat candle maju, atau SELL manual): hanya saat jumlah trade bertambah.
+  const tradeCount = sim?.trades.length ?? 0;
+  const lastTrade = sim?.trades[tradeCount - 1] ?? null;
+  const seenTrades = useRef(tradeCount);
+  useEffect(() => {
+    const prev = seenTrades.current;
+    seenTrades.current = tradeCount;
+    if (tradeCount > prev && lastTrade) triggerSound(closeSoundFor(lastTrade));
+  }, [tradeCount, lastTrade]);
+
   const advance = () => {
     setSim((s) => {
       const all = barsRef.current;
@@ -173,6 +185,7 @@ export function ReplayPanel({ bars, index, onIndexChange, market, symbol, interv
     if (!r.error) {
       setSim(r.state);
       setStarted(true);
+      triggerSound("entry");
     }
   };
   const sell = () => {

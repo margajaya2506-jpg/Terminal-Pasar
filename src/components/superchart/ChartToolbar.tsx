@@ -1,8 +1,10 @@
 "use client";
 
+import { useCallback, useState } from "react";
 import { AreaChart, CandlestickChart, ChevronDown, FlaskConical, History, Layers, Plus, Triangle, Users, Zap } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { CHART_INTERVALS, MARKET_META, type Asset, type ChartInterval } from "@/data/mockMarketData";
+import { SoundButton, SoundPopover } from "./SoundControl";
 import { cn } from "@/lib/cn";
 import { formatPct, formatPrice, trendClass } from "@/lib/format";
 
@@ -68,6 +70,8 @@ const Count = ({ n }: { n: number }) =>
 
 export function ChartToolbar(props: ChartToolbarProps) {
   const { symbol, asset, interval, chartStyle, toggles } = props;
+  const [soundOpen, setSoundOpen] = useState(false);
+  const closeSound = useCallback(() => setSoundOpen(false), []);
 
   return (
     <div className="relative z-20 shrink-0">
@@ -157,7 +161,11 @@ export function ChartToolbar(props: ChartToolbarProps) {
             <Users className="h-3.5 w-3.5" /> Bandar
           </ToolButton>
         )}
+        <span className="ml-auto" />
+        <SoundButton open={soundOpen} onToggle={() => setSoundOpen((o) => !o)} />
       </div>
+      {/* Di luar baris yang bisa di-scroll agar popover tidak terpotong overflow. */}
+      {soundOpen && <SoundPopover onClose={closeSound} />}
     </div>
   );
 }

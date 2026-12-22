@@ -291,6 +291,21 @@ Keputusan langsung memakai level baru. Sinkron pan/zoom lewat langganan visible 
 selama tombol ditekan (tidak ada loop saat diam). Overlay berada di bawah lapisan gambar, dan tidak bisa digeser saat
 Bar Replay.
 
+### Efek suara (`src/lib/audio/soundFx.ts`, `useSoundStore.ts`, `SoundControl.tsx`)
+
+Synthesizer Web Audio murni tanpa file audio: 7 efek (`entry` klik + chime 120 ms, `lock` tock-ting, `unlock` nada turun,
+`tp1` C5→E5, `tp2` C5→E5→G5, `sl` E4→C4, `alert` ping bel), tiap nada dengan attack 10 ms dan release eksponensial,
+diskalakan volume. `playSound(event, { enabled, volume })` aman di SSR/Node (tanpa `window`/`AudioContext` cukup
+mengembalikan `false`), memanggil `resume()` bila context `suspended`, dan tidak pernah melempar error. Pengaturan
+tersimpan di `useSoundStore` (aktif default, volume 0,35, rentang 0,1–1,0); `triggerSound(event)` membaca store.
+
+Bunyi di Supercharts: Kunci (tombol atau lepas drag level) → `lock`, Buka / buka otomatis karena ganti gaya atau arah →
+`unlock`, dan transisi status rencana terkunci ke KENA TP1/TP2/SL → `tp1`/`tp2`/`sl`, hanya saat status berpindah
+(`createProgressTracker`; tidak saat halaman dimuat, saat rencana baru dikunci, atau tiap tick). Bar Replay: BUY → `entry`,
+posisi tertutup (TP/SL otomatis atau SELL manual) → `tp1` bila TP atau untung, `sl` bila SL atau rugi. Tombol speaker
+di ujung kanan toolbar Supercharts membuka popover: Efek Suara On/Off, Volume, dan Uji Suara (Entry, TP1, TP2, SL).
+`alert` sudah tersedia di mesin suara tetapi belum dipicu otomatis.
+
 ### Position Sizing & Lot (`src/lib/quant/positionSizing.ts`, `PositionSizerCard.tsx`)
 
 Qty = (modal × risiko%) ÷ rugi per unit bila kena SL (termasuk fee beli & jual), dibatasi saldo (`cappedByCapital`).
@@ -473,4 +488,6 @@ live/EOD/ekstra, filter, `runEodScan` dengan fetch tiruan). Perbaikan Auto Setup
 `useClosedCandle` (level identik meski close candle live berubah), `evaluateSetupProgress` LONG & SHORT (termasuk SL menang
 di candle yang sama), `lockSetup`/`unlockSetup` per `${assetKey}:${interval}` (maks 50, persist), dan penggabungan candle
 stream yang sudah tutup. Kotak posisi menambah test
-`updateSetupLevel` (geser keempat level LONG & SHORT, fraksi BEI, anti-terbalik, R:R & persen ulang).
+`updateSetupLevel` (geser keempat level LONG & SHORT, fraksi BEI, anti-terbalik, R:R & persen ulang). Efek suara menambah test
+`soundFx` (aman tanpa AudioContext, tidak bunyi saat mati/volume 0, oscillator & amplop ketujuh efek dengan AudioContext
+tiruan, `resume()` saat suspended, edge-trigger transisi status, suara tutup posisi replay) dan `useSoundStore`.

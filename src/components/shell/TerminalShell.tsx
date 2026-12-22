@@ -20,6 +20,7 @@ import { useTerminalStore, type ThemeMode } from "@/store/useTerminalStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useJournalStore } from "@/store/useJournalStore";
 import { useSizerStore } from "@/store/useSizerStore";
+import { useSoundStore } from "@/store/useSoundStore";
 import { useChartStore } from "@/store/useChartStore";
 import { useDrawingStore } from "@/store/useDrawingStore";
 
@@ -42,6 +43,7 @@ export function TerminalShell() {
     void useAuthStore.persist.rehydrate();
     void useJournalStore.persist.rehydrate();
     void useSizerStore.persist.rehydrate();
+    void useSoundStore.persist.rehydrate();
     const theme: ThemeMode = document.documentElement.classList.contains("dark") ? "dark" : "light";
     useTerminalStore.setState({ theme });
   }, []);
