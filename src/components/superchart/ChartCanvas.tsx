@@ -93,7 +93,7 @@ interface ChartCanvasProps {
 
 const alpha = (hex: string, a: number) => `${hex}${Math.round(a * 255).toString(16).padStart(2, "0")}`;
 const SUB_PANE_HEIGHT = 120;
-const SUB_PANES = ["rsi", "macd"] as const;
+const SUB_PANES = ["rsi", "macd", "dss"] as const;
 
 /** Lima garis cone: persentil, label, dan gaya garis. */
 export const CONE_LINES = [

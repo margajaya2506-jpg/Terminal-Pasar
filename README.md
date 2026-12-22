@@ -235,7 +235,9 @@ sedang tampil di chart (minimal 60 bar), long-only, satu posisi sekaligus.
   Breakout 20 (Donchian 20 masuk / 10 keluar); Triple Barrier (TP +2,5×ATR, SL −1,25×ATR, batas waktu 20 bar,
   masuk saat close > EMA20 > SMA50, RSI > 50, histogram MACD > 0); **IDX Pullback & Akumulasi** (v1.1, warmup 50 bar:
   tren sehat close > SMA50 atau EMA20 ≥ 98,5% SMA50, RSI14 sempat < 45 di 3 bar sebelumnya lalu memantul dengan close naik,
-  CMF20 > 0 kecuali volume nol; SL −1,75×ATR, TP +3×ATR, keluar saat RSI > 72 atau setelah 25 bar).
+  CMF20 > 0 kecuali volume nol; SL −1,75×ATR, TP +3×ATR, keluar saat RSI > 72 atau setelah 25 bar); **Cycle DSS Bressert**
+  (v1.2, warmup 50 bar: DSS 13/8/3 memotong ke atas signal setelah < 30 dalam 4 bar terakhir, close naik, dan close > 92%
+  SMA50 atau EMA21 ≥ 95% SMA50; keluar saat DSS memotong ke bawah signal dari > 75, SL −2×ATR, TP +4×ATR, atau setelah 55 bar).
 - **Tanpa look-ahead:** sinyal di close bar i, eksekusi di open bar i+1. Gap melewati SL/TP keluar di open.
   SL dan TP tersentuh di candle yang sama → dihitung SL. Posisi terbuka ditutup di close terakhir (alasan END).
 - **Default:** modal IDX Rp100.000.000, US/crypto 10.000; mode Risk 2% per trade (atau alokasi % ekuitas);
@@ -380,6 +382,16 @@ v1.1, bias SHORT otomatis di saham IDX tidak digambar sebagai kotak posisi maupu
 level untuk analisis teknikal. Label di dalam kotak dipersingkat (`SL`, `ENTRY`, `TP1`, `TP2`) bila kotak < 210 px,
 disembunyikan bila < 110 px, dan selalu dipotong sebelum padding kanan aman agar tidak menimpa badge sumbu harga.
 
+### Cycle Theory: DSS Bressert & Cycle Window (`src/lib/ta/indicators.ts`, `src/lib/quant/cycleTracker.ts`)
+
+Indikator **DSS Bressert (13, 8, 3)** tampil di pane osilator sendiri (garis DSS biru, signal oranye, referensi 80/20) dan
+masuk favorit default di modal Indicators (favorit lama ikut ditambah sekali lewat migrasi store v1). Saat DSS aktif di
+timeframe 1D atau 1W, legend menampilkan pill **Cycle Window**, mis. `DCL · Bar 44 (Jendela 35–65)` atau
+`WCL · Mgg 29 (Jendela 26–34)`, berwarna aksen saat masuk jendela cycle low atau melewatinya, dengan tooltip edukatif.
+Cycle low terakhir = swing low terkonfirmasi (5 bar kiri, 3 bar kanan) saat DSS ≤ 30 yang juga terendah dalam setengah
+jendela minimum sebelumnya; bila belum ada, dipakai low terdalam dalam 1,5× jendela maksimum yang sudah memantul.
+Semua hanya memakai bar s.d. bar terakhir.
+
 ### Mode Pasar IHSG (`src/lib/quant/marketRegime.ts`)
 
 Dari OHLC harian 1Y `^JKSE` (registry `INDEX:COMPOSITE`): CRASH bila drawdown dari high 60 hari > 14% atau turun > 7%
@@ -430,12 +442,12 @@ ikut tampil untuk scope ALL/IDX), menampilkan stempel **EOD Scan · tanggal**, k
 (LAYAK/TUNGGU/HINDARI), Aliran Uang (AKUMULASI/NETRAL/DISTRIBUSI), dan Combo (Semua, ≥ 3/4, 4/4). Top Quant Setups memakai
 hasil EOD bila ada. Tanpa data EOD, semua tampilan kembali ke perilaku sebelumnya.
 
-`.github/workflows/eod-scan.yml` menjalankan scan setiap hari kerja pukul 10:15 UTC (17:15 WIB, setelah penutupan BEI)
+`.github/workflows/eod-scan.yml` menjalankan scan setiap hari kerja pukul 12:30 UTC (19:30 WIB, setelah data EOD BEI lengkap) dan 00:30 UTC (07:30 WIB, sebelum laporan Telegram pagi)
 dan lewat `workflow_dispatch`, lalu commit + push JSON bila berubah (`permissions: contents: write`).
 
 ### Bandingkan Semua Strategi
 
-`compareAllStrategies(bars, baseConfig)` menjalankan EMA Cross, RSI Reversion, Breakout 20, dan Triple Barrier dengan
+`compareAllStrategies(bars, baseConfig)` menjalankan semua strategi di `STRATEGIES` (EMA Cross, RSI Reversion, Breakout 20, Triple Barrier, IDX Pullback, Cycle DSS) dengan
 modal, sizing, fee, SL/TP, dan lot yang sama, urut Net Profit % tertinggi. Tombol **Bandingkan Semua** di panel Backtest
 membuka tab **Perbandingan** (Strategi, Trade, W/L, Win Rate, Profit Factor, Net Profit %, Max DD %); klik baris memilih
 strategi itu dan menampilkan marker-nya di chart.
@@ -562,7 +574,7 @@ Bila sumber tidak dapat dijangkau, aplikasi memakai data cadangan dan menandainy
 range ↔ interval, drawing, Quant Engine (scoring, pola, triple-barrier, cone, service), macro (filter wilayah/tenor
 Bond Yields, KPI Consensus Accuracy, skala warna inflasi, geometri peta, dataset & adapter), dan auth store
 (sign in, sign out, favorit per akun, persistensi), pencarian universal (filter kategori, dedupe, pemetaan `.JK` → IDX,
-fallback saat provider gagal), resolver ticker dinamis di ohlc/quant, serta Strategy Backtester (5 strategi, biaya
+fallback saat provider gagal), resolver ticker dinamis di ohlc/quant, serta Strategy Backtester (6 strategi, biaya
 beli/jual, lot 100 IDX, SL menang bila SL & TP di candle yang sama, KPI dan equity curve). Fase 8 menambah test Bar Replay
 (BUY/SELL, lot 100, fee, SL/TP otomatis, rekap Win/Loss), `compareAllStrategies`, range default baru, batch `endTime`
 Binance + penggabungan tanpa duplikasi, dan parser stream kline. Fase 9 menambah test Auto Setup adaptif (SCALP vs SWING,

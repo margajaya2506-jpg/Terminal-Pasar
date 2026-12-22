@@ -32,6 +32,7 @@ import { INDICATOR_MAP } from "@/lib/ta/catalog";
 import { INTERVAL_DEFAULT_RANGE, applyIntervalChange, applyRangePreset, isIntraday } from "@/lib/superchart/rangeInterval";
 import { compareColor, setupLockKey, useChartStore, type LockedSetup } from "@/store/useChartStore";
 import { LONG_ONLY_WAIT_TEXT, isLongOnlyWait, replayProgressBars } from "@/lib/quant/setupPolicy";
+import { analyzeCycleWindow, cycleWindowTitle, formatCycleWindow, isCycleAlert } from "@/lib/quant/cycleTracker";
 import { triggerSound } from "@/store/useSoundStore";
 import { createProgressTracker } from "@/lib/audio/soundFx";
 import type { BacktestResult } from "@/lib/backtest/types";
@@ -267,6 +268,16 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
   // Saham BEI LONG-only: rencana SHORT dari bias otomatis tidak digambar (kecuali pengguna memilih SHORT manual).
   const longOnlyWait = toggles.autoSetup && isLongOnlyWait(market, activeSetup, chart.setupBiasOverride);
   const autoSetup = longOnlyWait ? null : (previewSetup ?? activeSetup);
+
+  // Cycle Window (DCL/WCL): hanya saat indikator DSS aktif & terlihat di 1D/1W; ikut bar replay.
+  const dssShown = chart.activeIndicators.includes("dss") && !chart.hiddenIndicators.includes("dss");
+  const cycleWindow = useMemo(
+    () => (dssShown && (interval === "1D" || interval === "1W") ? analyzeCycleWindow(displayBars, interval) : null),
+    [dssShown, interval, displayBars],
+  );
+  const cyclePill = cycleWindow
+    ? { text: formatCycleWindow(cycleWindow), title: cycleWindowTitle(cycleWindow), phase: cycleWindow.phase, alert: isCycleAlert(cycleWindow) }
+    : undefined;
 
   // Multi-Timeframe: bias timeframe besar (HTF) hanya diambil saat Auto Setup aktif; memakai cache client useOhlc.
   const htf = higherTimeframeFor(interval);
@@ -521,6 +532,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                 }
                 longOnlyHint={toggles.autoSetup && market === "IDX"}
                 longOnlyWait={longOnlyWait ? LONG_ONLY_WAIT_TEXT : undefined}
+                cycle={cyclePill}
                 mtf={
                   toggles.autoSetup && htf && activeSetup
                     ? alignment && htfBias

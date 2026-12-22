@@ -1,9 +1,9 @@
 /**
- * Lima strategi backtest. Semua sinyal hanya memakai data s.d. close bar `i`;
+ * Enam strategi backtest. Semua sinyal hanya memakai data s.d. close bar `i`;
  * engine mengeksekusinya di open bar `i + 1` (tanpa look-ahead).
  */
 import type { OhlcBar } from "@/data/types";
-import { atr, ema, macd, rsi, sma } from "@/lib/ta/indicators";
+import { atr, dssBressert, ema, macd, rsi, sma } from "@/lib/ta/indicators";
 import type { PreparedStrategy, StrategyId } from "./types";
 
 export interface StrategyDef {
@@ -33,6 +33,16 @@ export const PB_TP_ATR = 3.0;
 export const PB_MAX_BARS = 25;
 export const PB_CMF_PERIOD = 20;
 export const PB_EMA_TOLERANCE = 0.985;
+
+/** Parameter Cycle DSS Bressert. */
+export const CD_WARMUP = 50;
+export const CD_OVERSOLD = 30;
+export const CD_OVERBOUGHT = 75;
+export const CD_SL_ATR = 2.0;
+export const CD_TP_ATR = 4.0;
+export const CD_MAX_BARS = 55;
+export const CD_SMA_TOLERANCE = 0.92;
+export const CD_EMA_TOLERANCE = 0.95;
 
 /**
  * Chaikin Money Flow `period` bar s.d. bar `i` (inklusif). `null` bila bar belum cukup
@@ -205,6 +215,68 @@ export const STRATEGIES: Record<StrategyId, StrategyDef> = {
           return x === null ? { stopLoss: null, takeProfit: null } : { stopLoss: entryPrice - PB_SL_ATR * x, takeProfit: entryPrice + PB_TP_ATR * x };
         },
         maxBars: PB_MAX_BARS,
+        atr: (i) => v(a, i),
+      };
+    },
+  },
+  CYCLE_DSS: {
+    id: "CYCLE_DSS",
+    label: "Cycle DSS Bressert",
+    description:
+      "Entry saat DSS (13, 8, 3) memotong ke atas signal setelah oversold (< 30 dalam 4 bar terakhir), close naik, dan tren tidak rusak parah (close > 92% SMA 50 atau EMA 21 ≥ 95% SMA 50). Exit saat DSS memotong ke bawah signal dari overbought (> 75), SL −2×ATR, TP +4×ATR, atau setelah 55 bar.",
+    prepare(bars) {
+      const c = bars.map((b) => b.close);
+      const { dss, signal } = dssBressert(bars, 13, 8, 3);
+      const s50 = sma(c, 50);
+      const e21 = ema(c, 21);
+      const a = atr(bars, 14);
+      const dssAt = (i: number) => v(dss, i);
+      const crossUp = (i: number) => {
+        const d0 = dssAt(i - 1);
+        const s0 = v(signal, i - 1);
+        const d1 = dssAt(i);
+        const s1 = v(signal, i);
+        return d0 !== null && s0 !== null && d1 !== null && s1 !== null && d0 <= s0 && d1 > s1;
+      };
+      const crossDown = (i: number) => {
+        const d0 = dssAt(i - 1);
+        const s0 = v(signal, i - 1);
+        const d1 = dssAt(i);
+        const s1 = v(signal, i);
+        return d0 !== null && s0 !== null && d1 !== null && s1 !== null && d0 >= s0 && d1 < s1;
+      };
+      const windowStat = (from: number, to: number, pick: (a: number, b: number) => number, init: number) => {
+        let out = init;
+        for (let k = from; k <= to; k++) {
+          const x = dssAt(k);
+          if (x === null) return null;
+          out = pick(out, x);
+        }
+        return out;
+      };
+      const trendOk = (i: number) => {
+        const s = v(s50, i);
+        if (s === null) return false;
+        const e = v(e21, i);
+        return c[i] > s * CD_SMA_TOLERANCE || (e !== null && e >= s * CD_EMA_TOLERANCE);
+      };
+      return {
+        warmup: CD_WARMUP,
+        entry: (i) => {
+          if (i < CD_WARMUP || !crossUp(i)) return false;
+          const minDss = windowStat(i - 3, i, Math.min, Infinity);
+          return minDss !== null && minDss < CD_OVERSOLD && c[i] > c[i - 1] && trendOk(i);
+        },
+        exit: (i) => {
+          if (!crossDown(i)) return false;
+          const maxDss = windowStat(i - 2, i, Math.max, -Infinity);
+          return maxDss !== null && maxDss > CD_OVERBOUGHT;
+        },
+        levels: (i, entryPrice) => {
+          const x = v(a, i);
+          return x === null ? { stopLoss: null, takeProfit: null } : { stopLoss: entryPrice - CD_SL_ATR * x, takeProfit: entryPrice + CD_TP_ATR * x };
+        },
+        maxBars: CD_MAX_BARS,
         atr: (i) => v(a, i),
       };
     },

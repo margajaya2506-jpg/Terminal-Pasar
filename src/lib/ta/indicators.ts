@@ -201,6 +201,55 @@ export function macd(values: readonly number[], fast = 12, slow = 26, signalPeri
   return { macd: line, signal, histogram };
 }
 
+export interface DssResult {
+  dss: Series;
+  signal: Series;
+}
+
+/** Stochastic 0–100 dari seri `value` terhadap rentang `hi..lo` selama `period` bar (rentang datar = 50). */
+function stochasticOf(value: readonly (number | null)[], hi: readonly (number | null)[], lo: readonly (number | null)[], period: number): Series {
+  const out: Series = new Array(value.length).fill(null);
+  for (let i = period - 1; i < value.length; i++) {
+    const v = value[i];
+    if (v === null) continue;
+    let hh = -Infinity;
+    let ll = Infinity;
+    let ok = true;
+    for (let k = i - period + 1; k <= i; k++) {
+      const h = hi[k];
+      const l = lo[k];
+      if (h === null || l === null) {
+        ok = false;
+        break;
+      }
+      if (h > hh) hh = h;
+      if (l < ll) ll = l;
+    }
+    if (!ok) continue;
+    out[i] = hh === ll ? 50 : ((v - ll) / (hh - ll)) * 100;
+  }
+  return out;
+}
+
+/**
+ * Double Smoothed Stochastic (Walter Bressert). Langkah 1: stochastic high/low/close `stochPeriod`, dihaluskan
+ * EMA `smoothPeriod` (MIT). Langkah 2: stochastic dari MIT selama `stochPeriod`, dihaluskan EMA `smoothPeriod` (DSS).
+ * Signal = EMA `signalPeriod` dari DSS. Nilai 0–100; hanya memakai data s.d. bar `i`.
+ */
+export function dssBressert(bars: readonly OhlcBar[], stochPeriod = 13, smoothPeriod = 8, signalPeriod = 3): DssResult {
+  assertPeriod(stochPeriod);
+  assertPeriod(smoothPeriod);
+  assertPeriod(signalPeriod);
+  const highs = bars.map((b) => b.high);
+  const lows = bars.map((b) => b.low);
+  const raw = stochasticOf(closesOf(bars), highs, lows, stochPeriod);
+  const mit = ema(raw, smoothPeriod);
+  const raw2 = stochasticOf(mit, mit, mit, stochPeriod);
+  const dss = ema(raw2, smoothPeriod);
+  const signal = ema(dss, signalPeriod);
+  return { dss, signal };
+}
+
 /* ------------------------------------------------------------------ */
 /* Helper untuk chart                                                  */
 /* ------------------------------------------------------------------ */

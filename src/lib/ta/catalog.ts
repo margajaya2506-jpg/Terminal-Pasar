@@ -4,11 +4,11 @@
  * `feature` = bukan garis indikator, melainkan fitur chart Quant Engine (Cone, Auto Setup).
  */
 import type { OhlcBar } from "@/data/types";
-import { atrBands, bollinger, closesOf, ema, macd, rsi, sma, toLinePoints, vwap, type LinePoint } from "./indicators";
+import { atrBands, bollinger, closesOf, dssBressert, ema, macd, rsi, sma, toLinePoints, vwap, type LinePoint } from "./indicators";
 
 export type IndicatorCategory = "technicals" | "fundamentals" | "kejora";
 export type IndicatorKind = "indicators" | "strategies" | "profiles" | "patterns";
-export type IndicatorPane = "overlay" | "rsi" | "macd";
+export type IndicatorPane = "overlay" | "rsi" | "macd" | "dss";
 
 export interface IndicatorDef {
   id: string;
@@ -34,6 +34,7 @@ export const INDICATOR_CATALOG: IndicatorDef[] = [
   { id: "vwap", name: "VWAP", short: "VWAP", category: "technicals", kind: "indicators", pane: "overlay", description: "Harga rata-rata tertimbang volume (reset harian untuk intraday).", available: true },
   { id: "atrBands", name: "ATR Bands (EMA 20 ± 2×ATR 14)", short: "ATR Bands", category: "technicals", kind: "indicators", pane: "overlay", description: "Kanal volatilitas berbasis ATR.", available: true },
   { id: "rsi14", name: "Relative Strength Index (14)", short: "RSI 14", category: "technicals", kind: "indicators", pane: "rsi", description: "Osilator momentum 0–100, referensi 70/30.", available: true },
+  { id: "dss", name: "DSS Bressert (13, 8, 3)", short: "DSS", category: "technicals", kind: "indicators", pane: "dss", description: "Double Smoothed Stochastic untuk membaca siklus (cycle low/high), referensi 80/20.", available: true },
   { id: "macd", name: "MACD (12, 26, 9)", short: "MACD", category: "technicals", kind: "indicators", pane: "macd", description: "Garis MACD, signal, dan histogram.", available: true },
 
   { id: "volProfile", name: "Volume Profile (Visible Range)", short: "VPVR", category: "technicals", kind: "profiles", pane: "overlay", description: "Distribusi volume per level harga.", available: false, phase: "Segera" },
@@ -49,7 +50,7 @@ export const INDICATOR_CATALOG: IndicatorDef[] = [
 
 export const INDICATOR_MAP: Record<string, IndicatorDef> = Object.fromEntries(INDICATOR_CATALOG.map((d) => [d.id, d]));
 
-export const DEFAULT_FAVORITE_INDICATORS = ["ema21", "sma50", "rsi14", "macd"];
+export const DEFAULT_FAVORITE_INDICATORS = ["ema21", "sma50", "rsi14", "macd", "dss"];
 
 /** Satu garis yang digambar di chart. */
 export interface IndicatorLine {
@@ -84,6 +85,8 @@ const C = {
   rsi: "#c084fc",
   macd: "#38bdf8",
   signal: "#fb923c",
+  dss: "#38bdf8",
+  dssSignal: "#fb923c",
   up: "#22c55e",
   down: "#f43f5e",
 };
@@ -132,6 +135,10 @@ export function computeIndicator(id: string, bars: readonly OhlcBar[], opts: { i
     }
     case "rsi14":
       return { id, pane: "rsi", lines: [line(id, "RSI 14", C.rsi, rsi(closes, 14))], levels: [70, 30] };
+    case "dss": {
+      const d = dssBressert(bars, 13, 8, 3);
+      return { id, pane: "dss", lines: [line("dss.d", "DSS", C.dss, d.dss), line("dss.s", "Signal", C.dssSignal, d.signal)], levels: [80, 20] };
+    }
     case "macd": {
       const m = macd(closes, 12, 26, 9);
       const hist = toLinePoints(bars, m.histogram);

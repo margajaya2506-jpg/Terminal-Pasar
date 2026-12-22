@@ -94,6 +94,19 @@ const FEATURE_FIELD = { cone: "coneEnabled", autoSetup: "autoSetupEnabled" } as 
 /** Status on/off fitur chart dari state store. */
 export const isFeatureOn = (s: Pick<ChartState, "coneEnabled" | "autoSetupEnabled">, f: ChartFeature) => s[FEATURE_FIELD[f]];
 
+/** Versi data tersimpan; v1 (v1.2) menambahkan DSS Bressert ke favorit indikator yang sudah ada. */
+export const CHART_STORE_VERSION = 1;
+
+/** Migrasi state tersimpan versi lama: tambahkan favorit default baru tanpa membuang pilihan pengguna. */
+export function migrateChartState(persisted: unknown, version: number): unknown {
+  if (!persisted || typeof persisted !== "object") return persisted;
+  const state = { ...(persisted as Record<string, unknown>) };
+  if (version < 1 && Array.isArray(state.favoriteIndicators) && !state.favoriteIndicators.includes("dss")) {
+    state.favoriteIndicators = [...state.favoriteIndicators, "dss"];
+  }
+  return state;
+}
+
 export const useChartStore = create<ChartState>()(
   persist(
     (set, get) => ({
@@ -167,6 +180,8 @@ export const useChartStore = create<ChartState>()(
       name: "terminal-pasar:chart",
       storage: createJSONStorage(() => localStorage),
       skipHydration: true,
+      version: CHART_STORE_VERSION,
+      migrate: (persisted, version) => migrateChartState(persisted, version) as ChartState,
       partialize: (s) => ({
         activeIndicators: s.activeIndicators,
         hiddenIndicators: s.hiddenIndicators,

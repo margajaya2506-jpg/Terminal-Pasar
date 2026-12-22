@@ -258,7 +258,7 @@ describe("compareAllStrategies", () => {
     const bars = fromCloses(closes, 8);
     const base = { ...defaultConfig("IDX"), initialCapital: 50_000_000, riskPerTradePct: 1.5, stopLossPct: 4 };
     const rows = compareAllStrategies(bars, base);
-    expect(rows.map((r) => r.strategyId).sort()).toEqual(["BREAKOUT_20", "EMA_CROSS", "IDX_PULLBACK", "RSI_REVERSION", "TRIPLE_BARRIER"]);
+    expect(rows.map((r) => r.strategyId).sort()).toEqual(["BREAKOUT_20", "CYCLE_DSS", "EMA_CROSS", "IDX_PULLBACK", "RSI_REVERSION", "TRIPLE_BARRIER"]);
     for (let i = 1; i < rows.length; i++) expect(rows[i - 1].result.stats.netProfitPct).toBeGreaterThanOrEqual(rows[i].result.stats.netProfitPct);
     for (const r of rows) {
       expect(r.result.config).toEqual({ ...base, strategyId: r.strategyId });
