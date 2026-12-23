@@ -413,6 +413,18 @@ pane harga, jadi sub-pane RSI/MACD/DSS tidak tertutup.
 Semua deteksi hanya memakai bar yang tampil (Bar Replay ikut), dan proyeksi siklus serta batas fase 4 tahun adalah
 **estimasi siklikal edukatif, bukan sinyal pasti**.
 
+### Lunar Cycle Lab v1.4 (`src/lib/quant/lunarCycle.ts`)
+
+Modul eksperimen fase bulan yang murni matematis (metode Jean Meeus, siklus sinodik 29,530588861 hari plus koreksi
+M, M′, F, Ω; selisih dari tabel NASA umumnya hanya beberapa menit). `computeLunarEvents` memberi New Moon & Full Moon
+dalam rentang data plus proyeksi 35 hari, `getLunarStatus` memberi fase, iluminasi, dan event berikutnya, dan
+`isNearMoonPhase` mengecek jendela ±1,5 hari (fase yang jatuh di akhir pekan tetap tertangkap di hari bursa terdekat).
+Di tombol **Cycles**, chip **Moon** (default mati) menampilkan garis putus-putus indigo (New Moon) dan kuning-emas
+(Full Moon) dengan ikon bulan kecil, serta pill HUD seperti `🌑 New Moon · Aktif` atau `🌒 Waxing · FM ~6h`. Strategi
+backtest ke-7 **Moon Phase + Rejection** menguji hipotesis lunar secara objektif (entry rejection bullish di jendela
+New Moon dengan close > 95% SMA50; exit di jendela Full Moon, SL −1,5×ATR, TP +3×ATR, atau setelah 16 bar).
+Semuanya **estimasi fase bulan astronomis untuk riset siklikal objektif, bukan sinyal pasti**.
+
 ### Mode Pasar IHSG (`src/lib/quant/marketRegime.ts`)
 
 Dari OHLC harian 1Y `^JKSE` (registry `INDEX:COMPOSITE`): CRASH bila drawdown dari high 60 hari > 14% atau turun > 7%
@@ -468,7 +480,7 @@ dan lewat `workflow_dispatch`, lalu commit + push JSON bila berubah (`permission
 
 ### Bandingkan Semua Strategi
 
-`compareAllStrategies(bars, baseConfig)` menjalankan semua strategi di `STRATEGIES` (EMA Cross, RSI Reversion, Breakout 20, Triple Barrier, IDX Pullback, Cycle DSS) dengan
+`compareAllStrategies(bars, baseConfig)` menjalankan semua strategi di `STRATEGIES` (EMA Cross, RSI Reversion, Breakout 20, Triple Barrier, IDX Pullback, Cycle DSS, Moon Phase + Rejection) dengan
 modal, sizing, fee, SL/TP, dan lot yang sama, urut Net Profit % tertinggi. Tombol **Bandingkan Semua** di panel Backtest
 membuka tab **Perbandingan** (Strategi, Trade, W/L, Win Rate, Profit Factor, Net Profit %, Max DD %); klik baris memilih
 strategi itu dan menampilkan marker-nya di chart.
@@ -595,7 +607,7 @@ Bila sumber tidak dapat dijangkau, aplikasi memakai data cadangan dan menandainy
 range ↔ interval, drawing, Quant Engine (scoring, pola, triple-barrier, cone, service), macro (filter wilayah/tenor
 Bond Yields, KPI Consensus Accuracy, skala warna inflasi, geometri peta, dataset & adapter), dan auth store
 (sign in, sign out, favorit per akun, persistensi), pencarian universal (filter kategori, dedupe, pemetaan `.JK` → IDX,
-fallback saat provider gagal), resolver ticker dinamis di ohlc/quant, serta Strategy Backtester (6 strategi, biaya
+fallback saat provider gagal), resolver ticker dinamis di ohlc/quant, serta Strategy Backtester (7 strategi, biaya
 beli/jual, lot 100 IDX, SL menang bila SL & TP di candle yang sama, KPI dan equity curve). Fase 8 menambah test Bar Replay
 (BUY/SELL, lot 100, fee, SL/TP otomatis, rekap Win/Loss), `compareAllStrategies`, range default baru, batch `endTime`
 Binance + penggabungan tanpa duplikasi, dan parser stream kline. Fase 9 menambah test Auto Setup adaptif (SCALP vs SWING,

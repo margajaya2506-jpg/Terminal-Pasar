@@ -95,16 +95,20 @@ interface ChartState {
 }
 
 export type ChartFeature = "cone" | "autoSetup";
-export type CycleLayerKey = "dcl" | "wcl" | "fourYear";
+export type CycleLayerKey = "dcl" | "wcl" | "fourYear" | "moon";
 export type CycleLayerState = Record<CycleLayerKey, boolean>;
-export const DEFAULT_CYCLE_LAYERS: CycleLayerState = { dcl: true, wcl: true, fourYear: true };
+/** Layer Moon (v1.4) opt-in: default mati agar Full Cycle Map v1.3 tetap bersih saat Cycles dinyalakan. */
+export const DEFAULT_CYCLE_LAYERS: CycleLayerState = { dcl: true, wcl: true, fourYear: true, moon: false };
 const FEATURE_FIELD = { cone: "coneEnabled", autoSetup: "autoSetupEnabled" } as const;
 
 /** Status on/off fitur chart dari state store. */
 export const isFeatureOn = (s: Pick<ChartState, "coneEnabled" | "autoSetupEnabled">, f: ChartFeature) => s[FEATURE_FIELD[f]];
 
-/** Versi data tersimpan; v1 (v1.2) menambahkan DSS Bressert ke favorit indikator yang sudah ada. */
-export const CHART_STORE_VERSION = 1;
+/**
+ * Versi data tersimpan. v1 (v1.2): DSS Bressert ditambahkan ke favorit indikator yang sudah ada.
+ * v2 (v1.4): `cycleLayers` mendapat field `moon: false` tanpa mengubah pilihan layer lain.
+ */
+export const CHART_STORE_VERSION = 2;
 
 /** Migrasi state tersimpan versi lama: tambahkan favorit default baru tanpa membuang pilihan pengguna. */
 export function migrateChartState(persisted: unknown, version: number): unknown {
@@ -112,6 +116,9 @@ export function migrateChartState(persisted: unknown, version: number): unknown 
   const state = { ...(persisted as Record<string, unknown>) };
   if (version < 1 && Array.isArray(state.favoriteIndicators) && !state.favoriteIndicators.includes("dss")) {
     state.favoriteIndicators = [...state.favoriteIndicators, "dss"];
+  }
+  if (version < 2 && state.cycleLayers && typeof state.cycleLayers === "object" && !("moon" in (state.cycleLayers as object))) {
+    state.cycleLayers = { ...(state.cycleLayers as Record<string, unknown>), moon: false };
   }
   return state;
 }

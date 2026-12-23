@@ -43,6 +43,7 @@ import {
   wclPillTitle,
 } from "@/lib/quant/cycleTracker";
 import { CycleOverlay } from "./CycleOverlay";
+import { computeLunarEvents, formatLunarPill, getLunarStatus, lunarPillTitle } from "@/lib/quant/lunarCycle";
 import { triggerSound } from "@/store/useSoundStore";
 import { createProgressTracker } from "@/lib/audio/soundFx";
 import type { BacktestResult } from "@/lib/backtest/types";
@@ -288,7 +289,13 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
     () => ((cycleMapActive || dssShown) && cycleTf ? analyzeFullCycleMap(displayBars, interval, assetClassForMarket(market)) : null),
     [cycleMapActive, dssShown, cycleTf, displayBars, interval, market],
   );
-  const cycleHud = fullCycleMap
+  // Lunar Cycle Lab (v1.4, opt-in): fase bulan s.d. bar terakhir yang tampil (Bar Replay → tanpa look-ahead) + proyeksi 35 hari.
+  const moonActive = cycleMapActive && chart.cycleLayers.moon && displayBars.length > 0;
+  const firstBarTime = displayBars[0]?.time ?? 0;
+  const lastBarTime = displayBars[displayBars.length - 1]?.time ?? 0;
+  const lunarEvents = useMemo(() => (moonActive ? computeLunarEvents(firstBarTime, lastBarTime, 35) : undefined), [moonActive, firstBarTime, lastBarTime]);
+  const lunarStatus = useMemo(() => (moonActive ? getLunarStatus(lastBarTime) : null), [moonActive, lastBarTime]);
+  const cycleHudBase = fullCycleMap
     ? [
         fullCycleMap.dcl && (!cycleMapActive || chart.cycleLayers.dcl)
           ? { key: "dcl", text: formatDclPill(fullCycleMap.dcl), title: dclPillTitle(fullCycleMap.dcl), alert: fullCycleMap.dcl.phase === "LOW_WINDOW" || fullCycleMap.dcl.phase === "EXTENDED" }
@@ -301,6 +308,9 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           : null,
       ].filter((x): x is { key: string; text: string; title: string; alert: boolean } => x !== null)
     : [];
+  const cycleHud = lunarStatus
+    ? [...cycleHudBase, { key: "moon", text: formatLunarPill(lunarStatus), title: lunarPillTitle(lunarStatus), alert: lunarStatus.inWindow }]
+    : cycleHudBase;
 
   // Multi-Timeframe: bias timeframe besar (HTF) hanya diambil saat Auto Setup aktif; memakai cache client useOhlc.
   const htf = higherTimeframeFor(interval);
@@ -572,7 +582,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                 }
               />
               {cycleMapActive && fullCycleMap && (
-                <CycleOverlay engine={engine} bars={chartBars} map={fullCycleMap} layers={chart.cycleLayers} syncKey={overlaySyncKey} />
+                <CycleOverlay engine={engine} bars={chartBars} map={fullCycleMap} layers={chart.cycleLayers} syncKey={overlaySyncKey} lunarEvents={lunarEvents} />
               )}
               {/* Di bawah DrawingOverlay: alat gambar tetap prioritas saat mode gambar aktif. */}
               <SetupOverlay

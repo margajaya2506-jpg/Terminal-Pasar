@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { Logical } from "lightweight-charts";
 import type { OhlcBar } from "@/data/types";
 import { timeToLogical, type FullCycleMap } from "@/lib/quant/cycleTracker";
+import type { LunarEvent } from "@/lib/quant/lunarCycle";
 import type { ChartEngine } from "./ChartCanvas";
 import { useSyncRemeasure } from "./remeasure";
 
@@ -11,6 +12,8 @@ export interface CycleLayers {
   dcl: boolean;
   wcl: boolean;
   fourYear: boolean;
+  /** Layer fase bulan (v1.4, opt-in). */
+  moon: boolean;
 }
 
 interface CycleOverlayProps {
@@ -20,6 +23,8 @@ interface CycleOverlayProps {
   map: FullCycleMap | null;
   layers: CycleLayers;
   syncKey?: string;
+  /** New Moon & Full Moon (Jean Meeus) untuk layer Moon. */
+  lunarEvents?: LunarEvent[];
 }
 
 export const BULL_FILL = "rgba(34, 197, 94, 0.08)";
@@ -30,6 +35,10 @@ const AMBER = "rgb(245, 158, 11)";
 const BLUE = "rgb(59, 130, 246)";
 const RED = "rgb(239, 68, 68)";
 const GREEN_TEXT = "rgb(34, 197, 94)";
+export const NEW_MOON_COLOR = "rgb(129, 140, 248)";
+export const FULL_MOON_COLOR = "rgb(250, 204, 21)";
+/** Jarak horizontal minimum antar-ikon bulan. */
+const MOON_GAP = 20;
 /** Jarak horizontal minimum antar-label agar tidak bertumpuk. */
 const LABEL_GAP = 28;
 
@@ -37,7 +46,7 @@ const LABEL_GAP = 28;
  * Peta siklus di main pane (bukan sub-pane RSI/MACD/DSS): fase 4 tahun (paling belakang), pita WCL (tengah),
  * badge DCL/HCL dan kotak proyeksi DCL (depan). `pointer-events-none` agar pan/zoom chart tetap jalan.
  */
-export function CycleOverlay({ engine, bars, map, layers, syncKey }: CycleOverlayProps) {
+export function CycleOverlay({ engine, bars, map, layers, syncKey, lunarEvents }: CycleOverlayProps) {
   const [size, setSize] = useState(() => (engine ? engine.chart.paneSize(0) : { width: 0, height: 0 }));
   const [, setTick] = useState(0);
 
@@ -112,6 +121,19 @@ export function CycleOverlay({ engine, bars, map, layers, syncKey }: CycleOverla
     const showDuration = showText && m.barsFromPrev !== null && (m.barsFromPrev ?? 0) > 0;
     return [{ m, x, y, showText, showDuration }];
   });
+
+  // Ikon bulan dengan anti-overlap horizontal ≥ 20 px (garis tetap digambar untuk setiap event).
+  let lastMoonX = -Infinity;
+  const moonMarks =
+    layers.moon && lunarEvents && lunarEvents.length > 0
+      ? lunarEvents.flatMap((ev) => {
+          const x = xOf(ev.time);
+          if (x === null || x < -10 || x > W + 10) return [];
+          const showIcon = x - lastMoonX >= MOON_GAP;
+          if (showIcon) lastMoonX = x;
+          return [{ ev, x, showIcon }];
+        })
+      : null;
 
   return (
     <div data-testid="cycle-layer" className="pointer-events-none absolute top-0 left-0 z-[3]" style={{ width: W, height: H }}>
@@ -196,6 +218,30 @@ export function CycleOverlay({ engine, bars, map, layers, syncKey }: CycleOverla
                   </g>
                 );
               })()}
+            </g>
+          )}
+          {moonMarks && (
+            <g data-testid="cycle-layer-moon">
+              {moonMarks.map(({ ev, x, showIcon }, i) => {
+                const color = ev.kind === "NEW_MOON" ? NEW_MOON_COLOR : FULL_MOON_COLOR;
+                return (
+                  <g
+                    key={`moon-${i}`}
+                    data-testid="cycle-moon-marker"
+                    data-kind={ev.kind}
+                    data-projected={ev.projected ? "true" : "false"}
+                    opacity={ev.projected ? 0.65 : 1}
+                  >
+                    <line x1={x} x2={x} y1={0} y2={H} stroke={color} strokeOpacity={0.28} strokeDasharray="2 4" />
+                    {showIcon &&
+                      (ev.kind === "NEW_MOON" ? (
+                        <circle data-testid="cycle-moon-icon" cx={x} cy={38} r={4.5} fill="rgb(30, 27, 75)" stroke={color} strokeWidth={1.5} />
+                      ) : (
+                        <circle data-testid="cycle-moon-icon" cx={x} cy={38} r={4.5} fill={color} />
+                      ))}
+                  </g>
+                );
+              })}
             </g>
           )}
           {dcl && (

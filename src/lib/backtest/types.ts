@@ -1,6 +1,6 @@
 /** Tipe Strategy Backtester (pure TypeScript). */
 
-export type StrategyId = "EMA_CROSS" | "RSI_REVERSION" | "BREAKOUT_20" | "TRIPLE_BARRIER" | "IDX_PULLBACK" | "CYCLE_DSS";
+export type StrategyId = "EMA_CROSS" | "RSI_REVERSION" | "BREAKOUT_20" | "TRIPLE_BARRIER" | "IDX_PULLBACK" | "CYCLE_DSS" | "LUNAR_REJECTION";
 export type SizingMode = "risk" | "equity";
 /** `MANUAL` = ditutup manual di Bar Replay (paper trading). */
 export type ExitReason = "TP" | "SL" | "SIGNAL" | "TIME" | "END" | "MANUAL";

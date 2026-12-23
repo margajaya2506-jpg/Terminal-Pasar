@@ -1,9 +1,10 @@
 /**
- * Enam strategi backtest. Semua sinyal hanya memakai data s.d. close bar `i`;
+ * Tujuh strategi backtest. Semua sinyal hanya memakai data s.d. close bar `i`;
  * engine mengeksekusinya di open bar `i + 1` (tanpa look-ahead).
  */
 import type { OhlcBar } from "@/data/types";
 import { atr, dssBressert, ema, macd, rsi, sma } from "@/lib/ta/indicators";
+import { isNearMoonPhase } from "@/lib/quant/lunarCycle";
 import type { PreparedStrategy, StrategyId } from "./types";
 
 export interface StrategyDef {
@@ -43,6 +44,14 @@ export const CD_TP_ATR = 4.0;
 export const CD_MAX_BARS = 55;
 export const CD_SMA_TOLERANCE = 0.92;
 export const CD_EMA_TOLERANCE = 0.95;
+
+/** Parameter Moon Phase + Rejection (v1.4, eksperimen hipotesis lunar). */
+export const LR_WARMUP = 50;
+export const LR_MOON_WINDOW_DAYS = 1.5;
+export const LR_SL_ATR = 1.5;
+export const LR_TP_ATR = 3.0;
+export const LR_MAX_BARS = 16;
+export const LR_SMA_TOLERANCE = 0.95;
 
 /**
  * Chaikin Money Flow `period` bar s.d. bar `i` (inklusif). `null` bila bar belum cukup
@@ -277,6 +286,38 @@ export const STRATEGIES: Record<StrategyId, StrategyDef> = {
           return x === null ? { stopLoss: null, takeProfit: null } : { stopLoss: entryPrice - CD_SL_ATR * x, takeProfit: entryPrice + CD_TP_ATR * x };
         },
         maxBars: CD_MAX_BARS,
+        atr: (i) => v(a, i),
+      };
+    },
+  },
+  LUNAR_REJECTION: {
+    id: "LUNAR_REJECTION",
+    label: "Moon Phase + Rejection",
+    description:
+      "Eksperimen objektif hipotesis lunar: entry saat candle di jendela New Moon (±1,5 hari) membentuk rejection bullish (close > open, penutupan di 40% atas range atau lower wick >= body) dan close > 95% SMA 50. Exit di jendela Full Moon, SL -1,5xATR, TP +3xATR, atau setelah 16 bar.",
+    prepare(bars) {
+      const c = bars.map((b) => b.close);
+      const s50 = sma(c, 50);
+      const a = atr(bars, 14);
+      const bullishRejection = (i: number) => {
+        const b = bars[i];
+        const range = b.high - b.low;
+        if (!(range > 0) || !(b.close > b.open)) return false;
+        return (b.close - b.low) / range >= 0.6 || Math.min(b.open, b.close) - b.low >= b.close - b.open;
+      };
+      return {
+        warmup: LR_WARMUP,
+        entry: (i) => {
+          if (i < LR_WARMUP || !isNearMoonPhase(bars[i].time, "NEW_MOON", LR_MOON_WINDOW_DAYS) || !bullishRejection(i)) return false;
+          const s = v(s50, i);
+          return s !== null && bars[i].close > s * LR_SMA_TOLERANCE;
+        },
+        exit: (i) => isNearMoonPhase(bars[i].time, "FULL_MOON", LR_MOON_WINDOW_DAYS),
+        levels: (i, entryPrice) => {
+          const x = v(a, i);
+          return x === null ? { stopLoss: null, takeProfit: null } : { stopLoss: entryPrice - LR_SL_ATR * x, takeProfit: entryPrice + LR_TP_ATR * x };
+        },
+        maxBars: LR_MAX_BARS,
         atr: (i) => v(a, i),
       };
     },

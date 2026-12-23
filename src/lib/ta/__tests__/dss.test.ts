@@ -58,7 +58,7 @@ describe("dssBressert", () => {
   });
 
   it("migrasi store: favorit lama mendapat DSS sekali, pilihan pengguna dipertahankan", () => {
-    expect(CHART_STORE_VERSION).toBe(1);
+    expect(CHART_STORE_VERSION).toBe(2);
     expect(migrateChartState({ favoriteIndicators: ["rsi14"] }, 0)).toEqual({ favoriteIndicators: ["rsi14", "dss"] });
     expect(migrateChartState({ favoriteIndicators: ["dss", "macd"] }, 0)).toEqual({ favoriteIndicators: ["dss", "macd"] });
     expect(migrateChartState({ favoriteIndicators: ["rsi14"] }, 1)).toEqual({ favoriteIndicators: ["rsi14"] });

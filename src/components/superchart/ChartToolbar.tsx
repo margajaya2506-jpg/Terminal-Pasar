@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import { AreaChart, Bot, CandlestickChart, ChevronDown, FlaskConical, History, Layers, Orbit, Plus, Triangle, Users, Zap } from "lucide-react";
 import { useAiAnalystStore } from "@/store/useAiAnalystStore";
+import type { CycleLayerKey, CycleLayerState } from "@/store/useChartStore";
 import { Badge } from "@/components/ui/Badge";
 import { CHART_INTERVALS, MARKET_META, type Asset, type ChartInterval } from "@/data/mockMarketData";
 import { SoundButton, SoundPopover } from "./SoundControl";
@@ -41,9 +42,9 @@ interface ChartToolbarProps {
     enabled: boolean;
     /** `false` di timeframe intraday (hanya 1D & 1W). */
     available: boolean;
-    layers: { dcl: boolean; wcl: boolean; fourYear: boolean };
+    layers: CycleLayerState;
     onToggle: () => void;
-    onToggleLayer: (layer: "dcl" | "wcl" | "fourYear") => void;
+    onToggleLayer: (layer: CycleLayerKey) => void;
   };
 }
 
@@ -51,7 +52,8 @@ const CYCLE_LAYER_CHIPS = [
   { key: "dcl", label: "DCL", title: "Daily Cycle Low, Half Cycle Low, dan proyeksi DCL berikutnya (khusus 1D)" },
   { key: "wcl", label: "WCL", title: "Pita Weekly Cycle Low historis dan proyeksi WCL berikutnya" },
   { key: "fourYear", label: "4YCL", title: "Fase 4-Year Cycle: Bull ~3 tahun dan Bear ~1 tahun (estimasi edukatif)" },
-] as const;
+  { key: "moon", label: "Moon", title: "Fase Bulan (New Moon & Full Moon · Jean Meeus) untuk riset siklikal objektif" },
+] as const satisfies readonly { key: CycleLayerKey; label: string; title: string }[];
 
 function ToolButton({
   active,
