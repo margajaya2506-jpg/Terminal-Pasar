@@ -30,6 +30,7 @@ import { LEFT_EDGE_THRESHOLD } from "@/lib/superchart/history";
 import { computeIndicator, type IndicatorOutput } from "@/lib/ta/catalog";
 import { useTerminalStore } from "@/store/useTerminalStore";
 import type { ChartStyle } from "./ChartToolbar";
+import { activeSubPaneCount, orderOutputsByPane } from "./paneLayout";
 
 export interface ChartEngine {
   chart: IChartApi;
@@ -93,7 +94,6 @@ interface ChartCanvasProps {
 
 const alpha = (hex: string, a: number) => `${hex}${Math.round(a * 255).toString(16).padStart(2, "0")}`;
 const SUB_PANE_HEIGHT = 120;
-const SUB_PANES = ["rsi", "macd", "dss"] as const;
 
 /** Lima garis cone: persentil, label, dan gaya garis. */
 export const CONE_LINES = [
@@ -326,7 +326,7 @@ export function ChartCanvas(props: ChartCanvasProps) {
     }
   }, [props.resetToken]);
 
-  // 8) Indikator: overlay di pane 0, RSI/MACD di sub-pane.
+  // 8) Indikator: overlay di pane 0, RSI/MACD/DSS di sub-pane (urutan tetap, lihat paneLayout.ts).
   const outputs = useMemo(
     () =>
       props.indicators
@@ -339,9 +339,8 @@ export function ChartCanvas(props: ChartCanvasProps) {
     if (!chart) return;
     for (const s of indicatorRef.current.series) chart.removeSeries(s);
     indicatorRef.current = { series: [], byId: new Map() };
-    const activePanes = SUB_PANES.filter((p) => outputs.some((o) => o.pane === p));
-    for (const out of outputs) {
-      const paneIndex = out.pane === "overlay" ? 0 : 1 + activePanes.indexOf(out.pane);
+    // Tambahkan menurut indeks pane (0 → 1 → 2 → 3), bukan urutan klik, agar LWC v5 tidak membuat pane di posisi salah.
+    for (const { output: out, paneIndex } of orderOutputsByPane(outputs)) {
       const created: ISeriesApi<SeriesType>[] = [];
       for (const line of out.lines) {
         const common = { priceLineVisible: false, lastValueVisible: out.pane !== "overlay", title: out.pane === "overlay" ? "" : line.label };
@@ -372,7 +371,8 @@ export function ChartCanvas(props: ChartCanvasProps) {
       indicatorRef.current.byId.set(out.id, created);
     }
     const panes = chart.panes();
-    for (let i = 1; i < panes.length; i++) panes[i].setHeight(SUB_PANE_HEIGHT);
+    const subPanes = Math.min(activeSubPaneCount(outputs), panes.length - 1);
+    for (let i = 1; i <= subPanes; i++) panes[i].setHeight(SUB_PANE_HEIGHT);
   }, [outputs, palette, engine]);
 
   useEffect(() => {
