@@ -61,6 +61,12 @@ interface ChartState {
   toggleCycleMap: () => void;
   setCycleMapEnabled: (on: boolean) => void;
   toggleCycleLayer: (layer: CycleLayerKey) => void;
+  /** SMC Structure Lab (v1.5): BOS/CHoCH, FVG, OB, Premium/Discount di semua timeframe; default mati. */
+  smcEnabled: boolean;
+  smcLayers: SmcLayerState;
+  toggleSmc: () => void;
+  setSmcEnabled: (on: boolean) => void;
+  toggleSmcLayer: (layer: SmcLayerKey) => void;
   /** Gaya Auto Setup: AUTO mengikuti timeframe chart. */
   setupMode: SetupModeOverride;
   /** Arah Auto Setup: AUTO = bias lokal, LONG/SHORT = override manual. */
@@ -99,6 +105,9 @@ export type CycleLayerKey = "dcl" | "wcl" | "fourYear" | "moon";
 export type CycleLayerState = Record<CycleLayerKey, boolean>;
 /** Layer Moon (v1.4) opt-in: default mati agar Full Cycle Map v1.3 tetap bersih saat Cycles dinyalakan. */
 export const DEFAULT_CYCLE_LAYERS: CycleLayerState = { dcl: true, wcl: true, fourYear: true, moon: false };
+export type SmcLayerKey = "structure" | "fvg" | "ob" | "pd";
+export type SmcLayerState = Record<SmcLayerKey, boolean>;
+export const DEFAULT_SMC_LAYERS: SmcLayerState = { structure: true, fvg: true, ob: true, pd: true };
 const FEATURE_FIELD = { cone: "coneEnabled", autoSetup: "autoSetupEnabled" } as const;
 
 /** Status on/off fitur chart dari state store. */
@@ -107,8 +116,9 @@ export const isFeatureOn = (s: Pick<ChartState, "coneEnabled" | "autoSetupEnable
 /**
  * Versi data tersimpan. v1 (v1.2): DSS Bressert ditambahkan ke favorit indikator yang sudah ada.
  * v2 (v1.4): `cycleLayers` mendapat field `moon: false` tanpa mengubah pilihan layer lain.
+ * v3 (v1.5): `smcEnabled: false` dan `smcLayers` default ditambahkan bila belum ada.
  */
-export const CHART_STORE_VERSION = 2;
+export const CHART_STORE_VERSION = 3;
 
 /** Migrasi state tersimpan versi lama: tambahkan favorit default baru tanpa membuang pilihan pengguna. */
 export function migrateChartState(persisted: unknown, version: number): unknown {
@@ -119,6 +129,10 @@ export function migrateChartState(persisted: unknown, version: number): unknown 
   }
   if (version < 2 && state.cycleLayers && typeof state.cycleLayers === "object" && !("moon" in (state.cycleLayers as object))) {
     state.cycleLayers = { ...(state.cycleLayers as Record<string, unknown>), moon: false };
+  }
+  if (version < 3) {
+    if (!("smcEnabled" in state)) state.smcEnabled = false;
+    if (!state.smcLayers || typeof state.smcLayers !== "object") state.smcLayers = { ...DEFAULT_SMC_LAYERS };
   }
   return state;
 }
@@ -140,6 +154,12 @@ export const useChartStore = create<ChartState>()(
       toggleCycleMap: () => set((s) => (s.cycleMapEnabled ? { cycleMapEnabled: false } : { cycleMapEnabled: true, cycleLayers: DEFAULT_CYCLE_LAYERS })),
       setCycleMapEnabled: (on) => set(on ? { cycleMapEnabled: true, cycleLayers: DEFAULT_CYCLE_LAYERS } : { cycleMapEnabled: false }),
       toggleCycleLayer: (layer) => set((s) => ({ cycleLayers: { ...s.cycleLayers, [layer]: !s.cycleLayers[layer] } })),
+      smcEnabled: false,
+      smcLayers: DEFAULT_SMC_LAYERS,
+      // Menyalakan SMC mengembalikan semua layer ke aktif.
+      toggleSmc: () => set((s) => (s.smcEnabled ? { smcEnabled: false } : { smcEnabled: true, smcLayers: DEFAULT_SMC_LAYERS })),
+      setSmcEnabled: (on) => set(on ? { smcEnabled: true, smcLayers: DEFAULT_SMC_LAYERS } : { smcEnabled: false }),
+      toggleSmcLayer: (layer) => set((s) => ({ smcLayers: { ...s.smcLayers, [layer]: !s.smcLayers[layer] } })),
       setupMode: "AUTO",
       setupBiasOverride: "AUTO",
       setSetupBiasOverride: (setupBiasOverride) => set({ setupBiasOverride }),
@@ -212,6 +232,8 @@ export const useChartStore = create<ChartState>()(
         autoSetupEnabled: s.autoSetupEnabled,
         cycleMapEnabled: s.cycleMapEnabled,
         cycleLayers: s.cycleLayers,
+        smcEnabled: s.smcEnabled,
+        smcLayers: s.smcLayers,
         setupMode: s.setupMode,
         setupBiasOverride: s.setupBiasOverride,
         lockedSetups: s.lockedSetups,

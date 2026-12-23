@@ -58,10 +58,11 @@ describe("dssBressert", () => {
   });
 
   it("migrasi store: favorit lama mendapat DSS sekali, pilihan pengguna dipertahankan", () => {
-    expect(CHART_STORE_VERSION).toBe(2);
-    expect(migrateChartState({ favoriteIndicators: ["rsi14"] }, 0)).toEqual({ favoriteIndicators: ["rsi14", "dss"] });
-    expect(migrateChartState({ favoriteIndicators: ["dss", "macd"] }, 0)).toEqual({ favoriteIndicators: ["dss", "macd"] });
-    expect(migrateChartState({ favoriteIndicators: ["rsi14"] }, 1)).toEqual({ favoriteIndicators: ["rsi14"] });
+    // v1.5: versi 3 (migrasi lanjutan juga menambah field SMC, jadi cukup cek favorit)
+    expect(CHART_STORE_VERSION).toBe(3);
+    expect(migrateChartState({ favoriteIndicators: ["rsi14"] }, 0)).toMatchObject({ favoriteIndicators: ["rsi14", "dss"] });
+    expect(migrateChartState({ favoriteIndicators: ["dss", "macd"] }, 0)).toMatchObject({ favoriteIndicators: ["dss", "macd"] });
+    expect(migrateChartState({ favoriteIndicators: ["rsi14"] }, 1)).toMatchObject({ favoriteIndicators: ["rsi14"] });
     expect(migrateChartState(null, 0)).toBeNull();
   });
 });

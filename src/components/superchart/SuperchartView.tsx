@@ -44,6 +44,7 @@ import {
 } from "@/lib/quant/cycleTracker";
 import { CycleOverlay } from "./CycleOverlay";
 import { computeLunarEvents, formatLunarPill, getLunarStatus, lunarPillTitle } from "@/lib/quant/lunarCycle";
+import { analyzeSmcStructure, formatSmcPill, smcPillTitle } from "@/lib/quant/smcStructure";
 import { triggerSound } from "@/store/useSoundStore";
 import { createProgressTracker } from "@/lib/audio/soundFx";
 import type { BacktestResult } from "@/lib/backtest/types";
@@ -54,6 +55,7 @@ import { ChartLegend, type LegendChip } from "./ChartLegend";
 import { ChartToolbar, type ChartStyle } from "./ChartToolbar";
 import { DrawingOverlay } from "./DrawingOverlay";
 import { SetupOverlay } from "./SetupOverlay";
+import { SmcOverlay } from "./SmcOverlay";
 import { DrawingToolbar } from "./DrawingToolbar";
 import { ReplayPanel } from "./ReplayPanel";
 import { BandarCalculatorModal } from "@/components/modals/BandarCalculatorModal";
@@ -308,9 +310,23 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           : null,
       ].filter((x): x is { key: string; text: string; title: string; alert: boolean } => x !== null)
     : [];
-  const cycleHud = lunarStatus
+  // SMC Structure Lab (v1.5): semua timeframe; memakai displayBars sehingga Bar Replay tidak melihat bar sesudahnya.
+  const smcAnalysis = useMemo(() => (chart.smcEnabled ? analyzeSmcStructure(displayBars) : null), [chart.smcEnabled, displayBars]);
+  const cycleHudMoon = lunarStatus
     ? [...cycleHudBase, { key: "moon", text: formatLunarPill(lunarStatus), title: lunarPillTitle(lunarStatus), alert: lunarStatus.inWindow }]
     : cycleHudBase;
+  const cycleHud =
+    chart.smcEnabled && smcAnalysis
+      ? [
+          ...cycleHudMoon,
+          {
+            key: "smc",
+            text: formatSmcPill(smcAnalysis),
+            title: smcPillTitle(smcAnalysis),
+            alert: smcAnalysis.dealingRange?.zone === "DISCOUNT" && smcAnalysis.trend === "BULLISH",
+          },
+        ]
+      : cycleHudMoon;
 
   // Multi-Timeframe: bias timeframe besar (HTF) hanya diambil saat Auto Setup aktif; memakai cache client useOhlc.
   const htf = higherTimeframeFor(interval);
@@ -474,6 +490,12 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
           onToggle: chart.toggleCycleMap,
           onToggleLayer: chart.toggleCycleLayer,
         }}
+        smc={{
+          enabled: chart.smcEnabled,
+          layers: chart.smcLayers,
+          onToggle: chart.toggleSmc,
+          onToggleLayer: chart.toggleSmcLayer,
+        }}
       />
       <div className="flex min-h-0 flex-1">
         <DrawingToolbar assetKey={key} />
@@ -584,6 +606,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
               {cycleMapActive && fullCycleMap && (
                 <CycleOverlay engine={engine} bars={chartBars} map={fullCycleMap} layers={chart.cycleLayers} syncKey={overlaySyncKey} lunarEvents={lunarEvents} />
               )}
+              {chart.smcEnabled && smcAnalysis && <SmcOverlay engine={engine} bars={chartBars} analysis={smcAnalysis} layers={chart.smcLayers} syncKey={overlaySyncKey} />}
               {/* Di bawah DrawingOverlay: alat gambar tetap prioritas saat mode gambar aktif. */}
               <SetupOverlay
                 engine={engine}

@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { AreaChart, Bot, CandlestickChart, ChevronDown, FlaskConical, History, Layers, Orbit, Plus, Triangle, Users, Zap } from "lucide-react";
+import { AreaChart, Bot, Boxes, CandlestickChart, ChevronDown, FlaskConical, History, Layers, Orbit, Plus, Triangle, Users, Zap } from "lucide-react";
 import { useAiAnalystStore } from "@/store/useAiAnalystStore";
-import type { CycleLayerKey, CycleLayerState } from "@/store/useChartStore";
+import type { CycleLayerKey, CycleLayerState, SmcLayerKey, SmcLayerState } from "@/store/useChartStore";
 import { Badge } from "@/components/ui/Badge";
 import { CHART_INTERVALS, MARKET_META, type Asset, type ChartInterval } from "@/data/mockMarketData";
 import { SoundButton, SoundPopover } from "./SoundControl";
@@ -46,7 +46,21 @@ interface ChartToolbarProps {
     onToggle: () => void;
     onToggleLayer: (layer: CycleLayerKey) => void;
   };
+  /** SMC Structure Lab (v1.5): tombol SMC + chip layer, aktif di semua timeframe. */
+  smc?: {
+    enabled: boolean;
+    layers: SmcLayerState;
+    onToggle: () => void;
+    onToggleLayer: (layer: SmcLayerKey) => void;
+  };
 }
+
+const SMC_LAYER_CHIPS = [
+  { key: "structure", label: "BOS/CHoCH", title: "Market structure: Break of Structure & Change of Character (close candle)" },
+  { key: "fvg", label: "FVG", title: "Fair Value Gap aktif (belum dimitigasi di 50% / CE)" },
+  { key: "ob", label: "OB", title: "Order Block aktif dari candle pemecah struktur ber-displacement" },
+  { key: "pd", label: "P/D", title: "Premium / Discount dealing range 40 bar + zona OTE" },
+] as const satisfies readonly { key: SmcLayerKey; label: string; title: string }[];
 
 const CYCLE_LAYER_CHIPS = [
   { key: "dcl", label: "DCL", title: "Daily Cycle Low, Half Cycle Low, dan proyeksi DCL berikutnya (khusus 1D)" },
@@ -192,6 +206,35 @@ export function ChartToolbar(props: ChartToolbarProps) {
                     data-testid={`cycle-chip-${c.key}`}
                     onClick={() => props.cycles!.onToggleLayer(c.key)}
                     className={cn("num h-6 rounded-sm px-1.5 text-[11px]", props.cycles!.layers[c.key] ? "bg-accent-soft text-accent" : "text-muted hover:text-fg")}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+        {props.smc && (
+          <>
+            <ToolButton
+              active={props.smc.enabled}
+              onClick={props.smc.onToggle}
+              testId="smc-button"
+              title="SMC Structure Lab: BOS/CHoCH · FVG · Order Block · Premium/Discount (deteksi deterministik untuk riset)"
+            >
+              <Boxes className="h-3.5 w-3.5" /> SMC
+            </ToolButton>
+            {props.smc.enabled && (
+              <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-line p-0.5" data-testid="smc-layer-chips">
+                {SMC_LAYER_CHIPS.map((c) => (
+                  <button
+                    key={c.key}
+                    type="button"
+                    title={c.title}
+                    aria-pressed={props.smc!.layers[c.key]}
+                    data-testid={`smc-chip-${c.key}`}
+                    onClick={() => props.smc!.onToggleLayer(c.key)}
+                    className={cn("num h-6 rounded-sm px-1.5 text-[11px]", props.smc!.layers[c.key] ? "bg-accent-soft text-accent" : "text-muted hover:text-fg")}
                   >
                     {c.label}
                   </button>

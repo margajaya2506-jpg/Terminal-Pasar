@@ -30,8 +30,8 @@ describe("LUNAR_REJECTION (Moon Phase + Rejection)", () => {
   const bars = series(400, 1.2);
   const { s, entries, exits } = sig(bars);
 
-  it("STRATEGY_LIST berisi 7 strategi termasuk LUNAR_REJECTION dengan parameter spesifikasi", () => {
-    expect(STRATEGY_LIST).toHaveLength(7);
+  it("STRATEGY_LIST berisi strategi LUNAR_REJECTION (v1.5: 8 strategi) termasuk LUNAR_REJECTION dengan parameter spesifikasi", () => {
+    expect(STRATEGY_LIST).toHaveLength(8);
     expect(STRATEGY_LIST.map((x) => x.id)).toContain("LUNAR_REJECTION");
     expect(STRATEGIES.LUNAR_REJECTION.label).toBe("Moon Phase + Rejection");
     expect([LR_WARMUP, LR_MOON_WINDOW_DAYS, LR_SL_ATR, LR_TP_ATR, LR_MAX_BARS, LR_SMA_TOLERANCE]).toEqual([50, 1.5, 1.5, 3.0, 16, 0.95]);
@@ -94,9 +94,9 @@ describe("LUNAR_REJECTION (Moon Phase + Rejection)", () => {
     }
   });
 
-  it("ikut compareAllStrategies (7 baris)", () => {
+  it("ikut compareAllStrategies (8 baris sejak v1.5)", () => {
     const rows = compareAllStrategies(bars, { ...defaultConfig("CRYPTO"), sizing: "equity", initialCapital: 100_000 });
-    expect(rows).toHaveLength(7);
+    expect(rows).toHaveLength(8);
     const row = rows.find((r) => r.strategyId === "LUNAR_REJECTION")!;
     expect(row.name).toBe("Moon Phase + Rejection");
     expect(row.result).toEqual(runBacktest(bars, { ...defaultConfig("CRYPTO"), sizing: "equity", initialCapital: 100_000, strategyId: "LUNAR_REJECTION" }));

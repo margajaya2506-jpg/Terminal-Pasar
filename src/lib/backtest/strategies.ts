@@ -1,5 +1,5 @@
 /**
- * Tujuh strategi backtest. Semua sinyal hanya memakai data s.d. close bar `i`;
+ * Delapan strategi backtest. Semua sinyal hanya memakai data s.d. close bar `i`;
  * engine mengeksekusinya di open bar `i + 1` (tanpa look-ahead).
  */
 import type { OhlcBar } from "@/data/types";
@@ -52,6 +52,22 @@ export const LR_SL_ATR = 1.5;
 export const LR_TP_ATR = 3.0;
 export const LR_MAX_BARS = 16;
 export const LR_SMA_TOLERANCE = 0.95;
+
+/** Parameter SMC Sweep + FVG/OB (v1.5, eksperimen objektif ICT/SMC). */
+export const SMC_WARMUP = 50;
+export const SMC_SWEEP_LOOKBACK = 20;
+export const SMC_EQ_LOOKBACK = 40;
+export const SMC_FVG_ATR = 0.25;
+export const SMC_FVG_MAX_AGE = 15;
+export const SMC_SL_ATR = 1.5;
+export const SMC_TP_ATR = 3.0;
+export const SMC_MAX_BARS = 25;
+/** Jendela bar (i − 4 .. i) untuk mencari liquidity sweep. */
+export const SMC_SWEEP_WINDOW = 5;
+/** Ambang Premium ekstrem untuk exit (85% dealing range). */
+export const SMC_PREMIUM_EXIT = 0.85;
+/** Lebar minimum Bearish FVG "kuat" untuk exit (× ATR 14). */
+export const SMC_BEAR_FVG_EXIT_ATR = 0.5;
 
 /**
  * Chaikin Money Flow `period` bar s.d. bar `i` (inklusif). `null` bila bar belum cukup
@@ -318,6 +334,90 @@ export const STRATEGIES: Record<StrategyId, StrategyDef> = {
           return x === null ? { stopLoss: null, takeProfit: null } : { stopLoss: entryPrice - LR_SL_ATR * x, takeProfit: entryPrice + LR_TP_ATR * x };
         },
         maxBars: LR_MAX_BARS,
+        atr: (i) => v(a, i),
+      };
+    },
+  },
+  SMC_SWEEP_FVG: {
+    id: "SMC_SWEEP_FVG",
+    label: "SMC Sweep + FVG/OB",
+    description:
+      "Eksperimen objektif ICT/SMC: entry di zona Discount (close <= 50% range 40 bar) saat terjadi liquidity sweep low 20 bar yang di-reclaim bullish ATAU retest Bullish FVG aktif dalam 15 bar terakhir, dengan konfirmasi close naik. Exit di Premium ekstrem (>= 85% range), Bearish FVG kuat, SL -1,5xATR, TP +3xATR, atau setelah 25 bar.",
+    prepare(bars) {
+      const n = bars.length;
+      const a = atr(bars, 14);
+      // minLow20[k] = low terendah pada [k − 20 .. k − 1]; high40/low40 = rentang [i − 39 .. i].
+      const minLow20: (number | null)[] = new Array(n).fill(null);
+      const high40: (number | null)[] = new Array(n).fill(null);
+      const low40: (number | null)[] = new Array(n).fill(null);
+      for (let k = 0; k < n; k++) {
+        if (k >= SMC_SWEEP_LOOKBACK) {
+          let m = Infinity;
+          for (let j = k - SMC_SWEEP_LOOKBACK; j < k; j++) m = Math.min(m, bars[j].low);
+          minLow20[k] = m;
+        }
+        if (k >= SMC_EQ_LOOKBACK - 1) {
+          let hi = -Infinity;
+          let lo = Infinity;
+          for (let j = k - SMC_EQ_LOOKBACK + 1; j <= k; j++) {
+            hi = Math.max(hi, bars[j].high);
+            lo = Math.min(lo, bars[j].low);
+          }
+          high40[k] = hi;
+          low40[k] = lo;
+        }
+      }
+      // (A) Liquidity sweep low 20 bar dalam 5 bar terakhir yang di-reclaim oleh close bar i.
+      const sweepReclaim = (i: number) => {
+        for (let k = i - SMC_SWEEP_WINDOW + 1; k <= i; k++) {
+          const m = v(minLow20, k);
+          if (m !== null && bars[k].low < m && bars[i].close > m) return true;
+        }
+        return false;
+      };
+      // (B) Retest Bullish FVG (terbentuk 1–15 bar lalu, belum pernah close di bawah bottom sebelum bar i).
+      const fvgRetest = (i: number) => {
+        for (let m = Math.max(2, i - SMC_FVG_MAX_AGE); m <= i - 1; m++) {
+          const x = v(a, m);
+          const bottom = bars[m - 2].high;
+          const top = bars[m].low;
+          if (x === null || !(top > bottom) || top - bottom < SMC_FVG_ATR * x) continue;
+          let intact = true;
+          for (let j = m + 1; j < i; j++) {
+            if (bars[j].close < bottom) {
+              intact = false;
+              break;
+            }
+          }
+          if (intact && bars[i].low <= top && bars[i].close >= bottom) return true;
+        }
+        return false;
+      };
+      return {
+        warmup: SMC_WARMUP,
+        entry: (i) => {
+          if (i < SMC_WARMUP) return false;
+          const hi = v(high40, i);
+          const lo = v(low40, i);
+          if (hi === null || lo === null) return false;
+          const b = bars[i];
+          if (b.close > (hi + lo) / 2) return false;
+          if (!(b.close > b.open && b.close > bars[i - 1].close)) return false;
+          return sweepReclaim(i) || fvgRetest(i);
+        },
+        exit: (i) => {
+          const hi = v(high40, i);
+          const lo = v(low40, i);
+          if (hi !== null && lo !== null && bars[i].close >= lo + SMC_PREMIUM_EXIT * (hi - lo)) return true;
+          const x = v(a, i);
+          if (i < 2 || x === null) return false;
+          return bars[i].high < bars[i - 2].low && bars[i - 2].low - bars[i].high >= SMC_BEAR_FVG_EXIT_ATR * x;
+        },
+        levels: (i, entryPrice) => {
+          const x = v(a, i);
+          return x === null ? { stopLoss: null, takeProfit: null } : { stopLoss: entryPrice - SMC_SL_ATR * x, takeProfit: entryPrice + SMC_TP_ATR * x };
+        },
+        maxBars: SMC_MAX_BARS,
         atr: (i) => v(a, i),
       };
     },
