@@ -94,7 +94,18 @@ export function CycleOverlay({ engine, bars, map, layers, syncKey, lunarEvents }
   const ts = engine.chart.timeScale();
   const W = size.width;
   const H = size.height;
-  const xOf = (t: number) => ts.logicalToCoordinate(timeToLogical(bars, t, map.barsPerDay) as Logical);
+  // LWC v5 `logicalToCoordinate` hanya menerima indeks bulat (pecahan → 0). Waktu fase bulan/proyeksi jatuh di
+  // antara bar, jadi koordinat diambil dari dua indeks bulat terdekat lalu diinterpolasi linier.
+  const xOf = (t: number) => {
+    const logical = timeToLogical(bars, t, map.barsPerDay);
+    const lo = Math.floor(logical);
+    const frac = logical - lo;
+    const x0 = ts.logicalToCoordinate(lo as Logical);
+    if (x0 === null) return null;
+    if (frac === 0) return x0;
+    const x1 = ts.logicalToCoordinate((lo + 1) as Logical);
+    return x1 === null ? x0 : x0 + (x1 - x0) * frac;
+  };
   const span = (a: number, b: number) => {
     const x1 = xOf(a);
     const x2 = xOf(b);

@@ -13,11 +13,16 @@ const bars: OhlcBar[] = Array.from({ length: 120 }, (_, i) => {
   const c = 100 + 10 * Math.sin(i / 7) + i * 0.05;
   return { time: T0 + i * DAY, open: c, high: c + 1, low: c - 1, close: c, volume: 10 };
 });
+/**
+ * Meniru Lightweight Charts v5: `logicalToCoordinate` mengembalikan 0 bila indeks bukan bilangan bulat
+ * (pemeriksaan isInteger di LWC v5), sumber bug v1.4 yang menumpuk semua marker Moon di x = 0.
+ */
+const lwcLogical = (scale: number) => (l: number) => (Number.isInteger(l) ? 10 + l * scale : 0);
 /** Engine tiruan: 120 bar terakhir + 30 hari proyeksi muat di 750 px; pane harga 750×400. */
 const engine = {
   chart: {
     paneSize: () => ({ width: 750, height: 400 }),
-    timeScale: () => ({ logicalToCoordinate: (l: number) => 10 + l * 5, subscribeVisibleLogicalRangeChange() {}, unsubscribeVisibleLogicalRangeChange() {} }),
+    timeScale: () => ({ logicalToCoordinate: lwcLogical(5), subscribeVisibleLogicalRangeChange() {}, unsubscribeVisibleLogicalRangeChange() {} }),
     chartElement: () => null,
   },
   price: { priceToCoordinate: (p: number) => 300 - p },
@@ -58,11 +63,33 @@ describe("CycleOverlay layer Moon", () => {
   it("anti-overlap ikon ≥ 20 px saat event berdekatan di layar", () => {
     const squeezed = {
       ...engine,
-      chart: { ...engine.chart, timeScale: () => ({ logicalToCoordinate: (l: number) => 10 + l * 0.5, subscribeVisibleLogicalRangeChange() {}, unsubscribeVisibleLogicalRangeChange() {} }) },
+      chart: { ...engine.chart, timeScale: () => ({ logicalToCoordinate: lwcLogical(0.5), subscribeVisibleLogicalRangeChange() {}, unsubscribeVisibleLogicalRangeChange() {} }) },
     } as unknown as ChartEngine;
     const html = renderToStaticMarkup(createElement(CycleOverlay, { engine: squeezed, bars, map, layers: ON, lunarEvents }));
     const xs = [...html.matchAll(/data-testid="cycle-moon-icon" cx="([\d.]+)"/g)].map((m) => Number(m[1]));
     expect(xs.length).toBeLessThan(lunarEvents.length);
     for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1]).toBeGreaterThanOrEqual(20);
+  });
+
+  it("regresi v1.4.1: marker Moon tersebar di x berbeda (tidak menumpuk di x = 0) walau waktu fase berupa pecahan bar", () => {
+    const html = render(ON);
+    const lineXs = [...html.matchAll(/data-testid="cycle-moon-marker"[^>]*><line x1="([\d.-]+)"/g)].map((m) => Number(m[1]));
+    expect(lineXs.length).toBe(lunarEvents.length);
+    expect(new Set(lineXs.map((x) => x.toFixed(3))).size).toBe(lineXs.length);
+    expect(lineXs.every((x) => x > 10)).toBe(true);
+    // posisi = interpolasi linier antar-bar: cocok dengan 10 + logical × 5
+    const first = lunarEvents.find((e) => e.time > bars[0].time)!;
+    const logical = (first.time - bars[0].time) / DAY;
+    expect(lineXs[lunarEvents.indexOf(first)]).toBeCloseTo(10 + logical * 5, 6);
+    const icons = [...html.matchAll(/data-testid="cycle-moon-icon" cx="([\d.]+)"/g)].map((m) => Number(m[1]));
+    expect(icons.length).toBeGreaterThan(3);
+    expect(icons.every((x) => x > 10)).toBe(true);
+  });
+
+  it("regresi v1.4.1: proyeksi DCL & pita WCL/4YCL juga memakai indeks bulat (tidak jatuh ke x = 0)", () => {
+    const html = render(ON);
+    const proj = html.match(/data-testid="cycle-dcl-projection"><rect x="([\d.-]+)"/);
+    expect(proj).not.toBeNull();
+    expect(Number(proj![1])).toBeGreaterThan(10);
   });
 });
