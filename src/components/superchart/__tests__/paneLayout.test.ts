@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { computeIndicator } from "@/lib/ta/catalog";
 import type { OhlcBar } from "@/data/types";
-import { SUB_PANES, activeSubPaneCount, orderOutputsByPane } from "../paneLayout";
+import { MAIN_PANE_STRETCH, SUB_PANES, SUB_PANE_STRETCH, activeSubPaneCount, orderOutputsByPane, paneStretchFactors } from "../paneLayout";
 
 const PANE_OF: Record<string, "overlay" | "rsi" | "macd" | "dss"> = { dss: "dss", rsi14: "rsi", macd: "macd", ema21: "overlay", sma50: "overlay" };
 const outs = (ids: string[]) => ids.map((id) => ({ id, pane: PANE_OF[id] }));
@@ -69,5 +69,38 @@ describe("orderOutputsByPane", () => {
     expect(placed.find((p) => p.output.id === "macd")!.output.lines).toHaveLength(3);
     expect(placed.map((p) => p.paneIndex)).toEqual([0, 1, 2, 3]);
     expect(activeSubPaneCount(outputs)).toBe(3);
+  });
+});
+
+describe("paneStretchFactors", () => {
+  const share = (f: number[]) => f.map((x) => x / f.reduce((a, b) => a + b, 0));
+
+  it("rasio 0–3 sub-pane: 100%, 75/25, 60/20/20, 50/16,7×3", () => {
+    expect(paneStretchFactors(0)).toEqual([1]);
+    expect(paneStretchFactors(1)).toEqual([3, 1]);
+    expect(paneStretchFactors(2)).toEqual([3, 1, 1]);
+    expect(paneStretchFactors(3)).toEqual([3, 1, 1, 1]);
+    expect(share(paneStretchFactors(1))).toEqual([0.75, 0.25]);
+    expect(share(paneStretchFactors(2))).toEqual([0.6, 0.2, 0.2]);
+    const s3 = share(paneStretchFactors(3));
+    expect(s3[0]).toBe(0.5);
+    for (const x of s3.slice(1)) expect(x).toBeCloseTo(1 / 6, 9);
+  });
+
+  it("semua sub-pane aktif (indeks ≥ 1) mendapat stretch factor identik", () => {
+    expect(MAIN_PANE_STRETCH).toBe(3);
+    expect(SUB_PANE_STRETCH).toBe(1);
+    for (let n = 1; n <= 3; n++) {
+      const f = paneStretchFactors(n);
+      expect(f).toHaveLength(n + 1);
+      expect(new Set(f.slice(1)).size).toBe(1);
+      expect(f[0]).toBeGreaterThan(f[1]);
+    }
+  });
+
+  it("input tidak valid dianggap 0 sub-pane", () => {
+    expect(paneStretchFactors(-2)).toEqual([1]);
+    expect(paneStretchFactors(Number.NaN)).toEqual([1]);
+    expect(paneStretchFactors(2.7)).toEqual([3, 1, 1]);
   });
 });

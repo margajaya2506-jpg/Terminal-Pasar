@@ -30,7 +30,7 @@ import { LEFT_EDGE_THRESHOLD } from "@/lib/superchart/history";
 import { computeIndicator, type IndicatorOutput } from "@/lib/ta/catalog";
 import { useTerminalStore } from "@/store/useTerminalStore";
 import type { ChartStyle } from "./ChartToolbar";
-import { activeSubPaneCount, orderOutputsByPane } from "./paneLayout";
+import { activeSubPaneCount, orderOutputsByPane, paneStretchFactors } from "./paneLayout";
 
 export interface ChartEngine {
   chart: IChartApi;
@@ -370,9 +370,15 @@ export function ChartCanvas(props: ChartCanvasProps) {
       indicatorRef.current.series.push(...created);
       indicatorRef.current.byId.set(out.id, created);
     }
+    // Proporsi pane lewat stretch factor (setHeight berurutan di LWC v5 menggeser rasio secara kumulatif,
+    // sehingga sub-pane awal terjepit). Sub-pane aktif selalu sama tinggi.
     const panes = chart.panes();
-    const subPanes = Math.min(activeSubPaneCount(outputs), panes.length - 1);
-    for (let i = 1; i <= subPanes; i++) panes[i].setHeight(SUB_PANE_HEIGHT);
+    const factors = paneStretchFactors(Math.min(activeSubPaneCount(outputs), panes.length - 1));
+    factors.forEach((factor, i) => {
+      const pane = panes[i] as (typeof panes)[number] & { setStretchFactor?: (f: number) => void };
+      if (typeof pane.setStretchFactor === "function") pane.setStretchFactor(factor);
+      else if (i > 0) pane.setHeight(SUB_PANE_HEIGHT); // cadangan untuk versi/mock tanpa setStretchFactor
+    });
   }, [outputs, palette, engine]);
 
   useEffect(() => {
