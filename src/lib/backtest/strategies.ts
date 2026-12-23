@@ -53,8 +53,9 @@ export const LR_TP_ATR = 3.0;
 export const LR_MAX_BARS = 16;
 export const LR_SMA_TOLERANCE = 0.95;
 
-/** Parameter SMC Sweep + FVG/OB (v1.5, eksperimen objektif ICT/SMC). */
-export const SMC_WARMUP = 50;
+/** Parameter SMC Sweep + FVG/OB (v1.5, eksperimen objektif ICT/SMC; v1.5.1: filter tren). */
+/** 55 bar agar SMA 50 lima bar sebelumnya (kemiringan tren) selalu terisi. */
+export const SMC_WARMUP = 55;
 export const SMC_SWEEP_LOOKBACK = 20;
 export const SMC_EQ_LOOKBACK = 40;
 export const SMC_FVG_ATR = 0.25;
@@ -68,6 +69,10 @@ export const SMC_SWEEP_WINDOW = 5;
 export const SMC_PREMIUM_EXIT = 0.85;
 /** Lebar minimum Bearish FVG "kuat" untuk exit (× ATR 14). */
 export const SMC_BEAR_FVG_EXIT_ATR = 0.5;
+/** Filter tren (v1.5.1): close ≥ 98% SMA 50. */
+export const SMC_SMA_TOLERANCE = 0.98;
+/** Filter tren (v1.5.1): kemiringan SMA 50 dibandingkan 5 bar sebelumnya. */
+export const SMC_TREND_SLOPE_BARS = 5;
 
 /**
  * Chaikin Money Flow `period` bar s.d. bar `i` (inklusif). `null` bila bar belum cukup
@@ -342,10 +347,22 @@ export const STRATEGIES: Record<StrategyId, StrategyDef> = {
     id: "SMC_SWEEP_FVG",
     label: "SMC Sweep + FVG/OB",
     description:
-      "Eksperimen objektif ICT/SMC: entry di zona Discount (close <= 50% range 40 bar) saat terjadi liquidity sweep low 20 bar yang di-reclaim bullish ATAU retest Bullish FVG aktif dalam 15 bar terakhir, dengan konfirmasi close naik. Exit di Premium ekstrem (>= 85% range), Bearish FVG kuat, SL -1,5xATR, TP +3xATR, atau setelah 25 bar.",
+      "Eksperimen objektif ICT/SMC: entry di zona Discount (close <= 50% range 40 bar) saat terjadi liquidity sweep low 20 bar yang di-reclaim bullish ATAU retest Bullish FVG aktif dalam 15 bar terakhir, dengan konfirmasi close naik. Exit di Premium ekstrem (>= 85% range), Bearish FVG kuat, SL -1,5xATR, TP +3xATR, atau setelah 25 bar. Hanya saat tren sehat: close >= 98% SMA 50 dengan SMA 50 tidak menurun atau EMA 21 > SMA 50.",
     prepare(bars) {
       const n = bars.length;
       const a = atr(bars, 14);
+      const c = bars.map((b) => b.close);
+      const s50 = sma(c, 50);
+      const e21 = ema(c, 21);
+      // Filter tren (v1.5.1): hanya data s.d. bar i. Mencegah membeli sweep/FVG saat SMA 50 menukik turun.
+      const healthyTrend = (i: number) => {
+        const s = v(s50, i);
+        const sPrev = v(s50, i - SMC_TREND_SLOPE_BARS);
+        const e = v(e21, i);
+        if (s === null) return false;
+        if (bars[i].close < s * SMC_SMA_TOLERANCE) return false;
+        return (sPrev !== null && s >= sPrev) || (e !== null && e > s);
+      };
       // minLow20[k] = low terendah pada [k − 20 .. k − 1]; high40/low40 = rentang [i − 39 .. i].
       const minLow20: (number | null)[] = new Array(n).fill(null);
       const high40: (number | null)[] = new Array(n).fill(null);
@@ -403,6 +420,7 @@ export const STRATEGIES: Record<StrategyId, StrategyDef> = {
           const b = bars[i];
           if (b.close > (hi + lo) / 2) return false;
           if (!(b.close > b.open && b.close > bars[i - 1].close)) return false;
+          if (!healthyTrend(i)) return false;
           return sweepReclaim(i) || fvgRetest(i);
         },
         exit: (i) => {

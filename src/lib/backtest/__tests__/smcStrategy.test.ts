@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OhlcBar } from "@/data/types";
-import { atr } from "@/lib/ta/indicators";
+import { atr, ema, sma } from "@/lib/ta/indicators";
 import { compareAllStrategies, defaultConfig, runBacktest } from "../engine";
 import {
   SMC_EQ_LOOKBACK,
@@ -8,7 +8,9 @@ import {
   SMC_FVG_MAX_AGE,
   SMC_MAX_BARS,
   SMC_SL_ATR,
+  SMC_SMA_TOLERANCE,
   SMC_SWEEP_LOOKBACK,
+  SMC_TREND_SLOPE_BARS,
   SMC_TP_ATR,
   SMC_WARMUP,
   STRATEGIES,
@@ -37,6 +39,16 @@ const cfg = () => ({ ...defaultConfig("CRYPTO", "SMC_SWEEP_FVG" as const), sizin
 /** Implementasi acuan aturan spesifikasi (ditulis ulang terpisah dari strategies.ts). */
 function reference(bars: readonly OhlcBar[]) {
   const a = atr(bars, 14);
+  const s50 = sma(bars.map((b) => b.close), 50);
+  const e21 = ema(bars.map((b) => b.close), 21);
+  // Filter tren v1.5.1: close ≥ 98% SMA 50 dan (SMA 50 ≥ SMA 50 lima bar lalu ATAU EMA 21 > SMA 50).
+  const trend = (i: number) => {
+    const s = s50[i];
+    if (s === null) return false;
+    const sPrev = i - 5 >= 0 ? s50[i - 5] : null;
+    const e = e21[i];
+    return bars[i].close >= 0.98 * s && ((sPrev !== null && s >= sPrev) || (e !== null && e > s));
+  };
   const hl40 = (i: number) => {
     const w = bars.slice(i - SMC_EQ_LOOKBACK + 1, i + 1);
     return { hi: Math.max(...w.map((b) => b.high)), lo: Math.min(...w.map((b) => b.low)) };
@@ -57,13 +69,16 @@ function reference(bars: readonly OhlcBar[]) {
     return false;
   };
   const entry = (i: number) => {
-    if (i < SMC_WARMUP) return { ok: false, a: false, b: false };
+    if (i < 55) return { ok: false, a: false, b: false, pre: false, trend: false };
     const { hi, lo } = hl40(i);
     const b = bars[i];
     const base = b.close <= (hi + lo) / 2 && b.close > b.open && b.close > bars[i - 1].close;
-    const A = base && sweep(i);
-    const B = base && fvg(i);
-    return { ok: A || B, a: A, b: B };
+    // pre = semua syarat v1.5 tanpa filter tren
+    const pre = base && (sweep(i) || fvg(i));
+    const t = trend(i);
+    const A = base && t && sweep(i);
+    const B = base && t && fvg(i);
+    return { ok: A || B, a: A, b: B, pre, trend: t };
   };
   const exit = (i: number) => {
     if (i < SMC_EQ_LOOKBACK - 1) return false;
@@ -86,8 +101,12 @@ describe("SMC_SWEEP_FVG (SMC Sweep + FVG/OB)", () => {
     expect(STRATEGY_LIST.map((x) => x.id)).toContain("SMC_SWEEP_FVG");
     expect(STRATEGIES.SMC_SWEEP_FVG.label).toBe("SMC Sweep + FVG/OB");
     expect(STRATEGIES.SMC_SWEEP_FVG.description).toContain("liquidity sweep low 20 bar");
-    expect([SMC_WARMUP, SMC_SWEEP_LOOKBACK, SMC_EQ_LOOKBACK, SMC_FVG_ATR, SMC_FVG_MAX_AGE, SMC_SL_ATR, SMC_TP_ATR, SMC_MAX_BARS]).toEqual([50, 20, 40, 0.25, 15, 1.5, 3.0, 25]);
-    expect(s.warmup).toBe(50);
+    expect([SMC_WARMUP, SMC_SWEEP_LOOKBACK, SMC_EQ_LOOKBACK, SMC_FVG_ATR, SMC_FVG_MAX_AGE, SMC_SL_ATR, SMC_TP_ATR, SMC_MAX_BARS]).toEqual([55, 20, 40, 0.25, 15, 1.5, 3.0, 25]);
+    // v1.5.1: filter tren, warmup 55 agar SMA 50 lima bar sebelumnya selalu terisi
+    expect([SMC_SMA_TOLERANCE, SMC_TREND_SLOPE_BARS]).toEqual([0.98, 5]);
+    expect(SMC_WARMUP).toBeGreaterThanOrEqual(50 + SMC_TREND_SLOPE_BARS - 1);
+    expect(STRATEGIES.SMC_SWEEP_FVG.description).toContain("tren sehat: close >= 98% SMA 50 dengan SMA 50 tidak menurun atau EMA 21 > SMA 50");
+    expect(s.warmup).toBe(55);
     expect(s.maxBars).toBe(25);
   });
 
@@ -119,6 +138,54 @@ describe("SMC_SWEEP_FVG (SMC Sweep + FVG/OB)", () => {
     const r = reference(up);
     for (let i = 0; i < up.length; i++) expect(sm.entry(i)).toBe(r.entry(i).ok);
     expect(up.map((_, i) => i).filter((i) => sm.entry(i))).toEqual([]);
+  });
+
+  it("filter tren v1.5.1: sinyal acak hanya lolos saat tren sehat; sebagian sinyal v1.5 kini diblokir", () => {
+    const pre = idx.filter((i) => ref.entry(i).pre);
+    for (const i of entries) expect(ref.entry(i).trend).toBe(true);
+    expect(pre.filter((i) => !ref.entry(i).trend).length).toBeGreaterThan(0);
+    expect(entries.length).toBeLessThan(pre.length);
+  });
+
+  it("downtrend tajam: sweep low 20 bar + reclaim bullish DIBLOKIR; tren SMA 50 naik: pola yang sama LOLOS", () => {
+    /** 100 bar tren (slope per bar), lalu pullback 4 bar, sweep low 20 bar di bar 104 dan reclaim bullish di bar 105. */
+    const scenario = (slope: number) => {
+      const out: OhlcBar[] = [];
+      let prev = 1_000;
+      for (let i = 0; i < 100; i++) {
+        const c = 1_000 + slope * i + 2 * Math.sin(i);
+        out.push({ time: T0 + i * DAY, open: prev, high: Math.max(prev, c) + 3, low: Math.min(prev, c) - 3, close: c, volume: 1 });
+        prev = c;
+      }
+      const L = prev;
+      const tail: [number, number, number, number][] = [
+        [L, L + 1, L - 12, L - 10],
+        [L - 10, L - 9, L - 22, L - 20],
+        [L - 20, L - 19, L - 32, L - 30],
+        [L - 30, L - 29, L - 43, L - 40],
+        [L - 40, L - 39, L - 75, L - 42], // bar 104: sweep (low jauh di bawah low 20 bar)
+        [L - 42, L - 36, L - 43, L - 38], // bar 105: reclaim bullish, close naik, masih di Discount
+      ];
+      tail.forEach(([o, h, l, c], k) => out.push({ time: T0 + (100 + k) * DAY, open: o, high: h, low: l, close: c, volume: 1 }));
+      return out;
+    };
+    const i = 105;
+    const down = scenario(-4);
+    const rDown = reference(down).entry(i);
+    const s50d = sma(down.map((b) => b.close), 50);
+    expect(rDown.pre).toBe(true); // tanpa filter tren (v1.5) pola ini memicu entry
+    expect(down[i].close).toBeLessThan(s50d[i]! * SMC_SMA_TOLERANCE); // jauh di bawah SMA 50
+    expect(s50d[i]!).toBeLessThan(s50d[i - SMC_TREND_SLOPE_BARS]!); // SMA 50 menukik
+    expect(STRATEGIES.SMC_SWEEP_FVG.prepare(down).entry(i)).toBe(false);
+
+    const up = scenario(2);
+    const rUp = reference(up).entry(i);
+    const s50u = sma(up.map((b) => b.close), 50);
+    expect(rUp.pre).toBe(true);
+    expect(rUp.a).toBe(true); // pemicu sweep + reclaim
+    expect(up[i].close).toBeGreaterThanOrEqual(s50u[i]! * SMC_SMA_TOLERANCE);
+    expect(s50u[i]!).toBeGreaterThanOrEqual(s50u[i - SMC_TREND_SLOPE_BARS]!);
+    expect(STRATEGIES.SMC_SWEEP_FVG.prepare(up).entry(i)).toBe(true);
   });
 
   it("tanpa look-ahead: sinyal di bar i sama dengan prepare(bars[0..i])", () => {
