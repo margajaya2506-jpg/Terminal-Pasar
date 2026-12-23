@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { AreaChart, Bot, CandlestickChart, ChevronDown, FlaskConical, History, Layers, Plus, Triangle, Users, Zap } from "lucide-react";
+import { AreaChart, Bot, CandlestickChart, ChevronDown, FlaskConical, History, Layers, Orbit, Plus, Triangle, Users, Zap } from "lucide-react";
 import { useAiAnalystStore } from "@/store/useAiAnalystStore";
 import { Badge } from "@/components/ui/Badge";
 import { CHART_INTERVALS, MARKET_META, type Asset, type ChartInterval } from "@/data/mockMarketData";
@@ -36,18 +36,37 @@ interface ChartToolbarProps {
   onToggleReplay?: () => void;
   /** Khusus saham IDX: buka Kalkulator Bandar (broker summary manual). */
   onOpenBandar?: () => void;
+  /** Full Cycle Map (DCL · HCL · WCL · 4YCL): tombol Cycles + chip layer. */
+  cycles?: {
+    enabled: boolean;
+    /** `false` di timeframe intraday (hanya 1D & 1W). */
+    available: boolean;
+    layers: { dcl: boolean; wcl: boolean; fourYear: boolean };
+    onToggle: () => void;
+    onToggleLayer: (layer: "dcl" | "wcl" | "fourYear") => void;
+  };
 }
+
+const CYCLE_LAYER_CHIPS = [
+  { key: "dcl", label: "DCL", title: "Daily Cycle Low, Half Cycle Low, dan proyeksi DCL berikutnya (khusus 1D)" },
+  { key: "wcl", label: "WCL", title: "Pita Weekly Cycle Low historis dan proyeksi WCL berikutnya" },
+  { key: "fourYear", label: "4YCL", title: "Fase 4-Year Cycle: Bull ~3 tahun dan Bear ~1 tahun (estimasi edukatif)" },
+] as const;
 
 function ToolButton({
   active,
   onClick,
   children,
   title,
+  disabled,
+  testId,
 }: {
   active?: boolean;
   onClick: () => void;
   children: React.ReactNode;
   title?: string;
+  disabled?: boolean;
+  testId?: string;
 }) {
   return (
     <button
@@ -55,8 +74,10 @@ function ToolButton({
       title={title}
       aria-pressed={active}
       onClick={onClick}
+      disabled={disabled}
+      data-testid={testId}
       className={cn(
-        "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent",
+        "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50",
         active ? "bg-accent-soft text-accent" : "text-muted hover:bg-hover hover:text-fg",
       )}
     >
@@ -147,6 +168,36 @@ export function ChartToolbar(props: ChartToolbarProps) {
         <ToolButton active={toggles.autoSetup} onClick={() => props.onToggle("autoSetup")} title="Triple-Barrier Auto Setup: Entry / Stop loss / Target 1">
           <Zap className="h-3.5 w-3.5" /> Auto Setup
         </ToolButton>
+        {props.cycles && (
+          <>
+            <ToolButton
+              active={props.cycles.enabled && props.cycles.available}
+              onClick={props.cycles.onToggle}
+              disabled={!props.cycles.available}
+              testId="cycles-button"
+              title={props.cycles.available ? "Full Cycle Map: DCL · HCL · WCL · 4YCL (estimasi siklikal edukatif)" : "Hanya tersedia di 1D & 1W"}
+            >
+              <Orbit className="h-3.5 w-3.5" /> Cycles
+            </ToolButton>
+            {props.cycles.enabled && props.cycles.available && (
+              <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-line p-0.5" data-testid="cycle-layer-chips">
+                {CYCLE_LAYER_CHIPS.map((c) => (
+                  <button
+                    key={c.key}
+                    type="button"
+                    title={c.title}
+                    aria-pressed={props.cycles!.layers[c.key]}
+                    data-testid={`cycle-chip-${c.key}`}
+                    onClick={() => props.cycles!.onToggleLayer(c.key)}
+                    className={cn("num h-6 rounded-sm px-1.5 text-[11px]", props.cycles!.layers[c.key] ? "bg-accent-soft text-accent" : "text-muted hover:text-fg")}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
         {props.onToggleBacktest && (
           <ToolButton active={props.backtestOpen} onClick={props.onToggleBacktest} title="Strategy Backtester (simulasi win/loss)">
             <FlaskConical className="h-3.5 w-3.5" /> Backtest

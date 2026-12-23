@@ -32,7 +32,17 @@ import { INDICATOR_MAP } from "@/lib/ta/catalog";
 import { INTERVAL_DEFAULT_RANGE, applyIntervalChange, applyRangePreset, isIntraday } from "@/lib/superchart/rangeInterval";
 import { compareColor, setupLockKey, useChartStore, type LockedSetup } from "@/store/useChartStore";
 import { LONG_ONLY_WAIT_TEXT, isLongOnlyWait, replayProgressBars } from "@/lib/quant/setupPolicy";
-import { analyzeCycleWindow, cycleWindowTitle, formatCycleWindow, isCycleAlert } from "@/lib/quant/cycleTracker";
+import {
+  analyzeFullCycleMap,
+  assetClassForMarket,
+  dclPillTitle,
+  formatDclPill,
+  formatFourYearPill,
+  formatWclPill,
+  fourYearPillTitle,
+  wclPillTitle,
+} from "@/lib/quant/cycleTracker";
+import { CycleOverlay } from "./CycleOverlay";
 import { triggerSound } from "@/store/useSoundStore";
 import { createProgressTracker } from "@/lib/audio/soundFx";
 import type { BacktestResult } from "@/lib/backtest/types";
@@ -269,15 +279,28 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
   const longOnlyWait = toggles.autoSetup && isLongOnlyWait(market, activeSetup, chart.setupBiasOverride);
   const autoSetup = longOnlyWait ? null : (previewSetup ?? activeSetup);
 
-  // Cycle Window (DCL/WCL): hanya saat indikator DSS aktif & terlihat di 1D/1W; ikut bar replay.
+  // Full Cycle Map (DCL · HCL · WCL · 4YCL): di 1D/1W saat tombol Cycles aktif atau indikator DSS tampil.
+  // Memakai bar yang sedang tampil (Bar Replay → hanya bar yang sudah terbuka, tanpa look-ahead).
   const dssShown = chart.activeIndicators.includes("dss") && !chart.hiddenIndicators.includes("dss");
-  const cycleWindow = useMemo(
-    () => (dssShown && (interval === "1D" || interval === "1W") ? analyzeCycleWindow(displayBars, interval) : null),
-    [dssShown, interval, displayBars],
+  const cycleTf = interval === "1D" || interval === "1W";
+  const cycleMapActive = chart.cycleMapEnabled && cycleTf;
+  const fullCycleMap = useMemo(
+    () => ((cycleMapActive || dssShown) && cycleTf ? analyzeFullCycleMap(displayBars, interval, assetClassForMarket(market)) : null),
+    [cycleMapActive, dssShown, cycleTf, displayBars, interval, market],
   );
-  const cyclePill = cycleWindow
-    ? { text: formatCycleWindow(cycleWindow), title: cycleWindowTitle(cycleWindow), phase: cycleWindow.phase, alert: isCycleAlert(cycleWindow) }
-    : undefined;
+  const cycleHud = fullCycleMap
+    ? [
+        fullCycleMap.dcl && (!cycleMapActive || chart.cycleLayers.dcl)
+          ? { key: "dcl", text: formatDclPill(fullCycleMap.dcl), title: dclPillTitle(fullCycleMap.dcl), alert: fullCycleMap.dcl.phase === "LOW_WINDOW" || fullCycleMap.dcl.phase === "EXTENDED" }
+          : null,
+        fullCycleMap.wcl && (!cycleMapActive || chart.cycleLayers.wcl)
+          ? { key: "wcl", text: formatWclPill(fullCycleMap.wcl), title: wclPillTitle(fullCycleMap.wcl), alert: fullCycleMap.wcl.phase === "LOW_WINDOW" || fullCycleMap.wcl.phase === "EXTENDED" }
+          : null,
+        fullCycleMap.fourYear && (!cycleMapActive || chart.cycleLayers.fourYear)
+          ? { key: "4y", text: formatFourYearPill(fullCycleMap.fourYear), title: fourYearPillTitle(fullCycleMap.fourYear), alert: fullCycleMap.fourYear.status.phase === "BOTTOM_ZONE_4YCL" }
+          : null,
+      ].filter((x): x is { key: string; text: string; title: string; alert: boolean } => x !== null)
+    : [];
 
   // Multi-Timeframe: bias timeframe besar (HTF) hanya diambil saat Auto Setup aktif; memakai cache client useOhlc.
   const htf = higherTimeframeFor(interval);
@@ -434,6 +457,13 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
         replayActive={replayActive}
         onToggleReplay={toggleReplay}
         onOpenBandar={market === "IDX" ? () => setBandarOpen(true) : undefined}
+        cycles={{
+          enabled: chart.cycleMapEnabled,
+          available: cycleTf,
+          layers: chart.cycleLayers,
+          onToggle: chart.toggleCycleMap,
+          onToggleLayer: chart.toggleCycleLayer,
+        }}
       />
       <div className="flex min-h-0 flex-1">
         <DrawingToolbar assetKey={key} />
@@ -532,7 +562,7 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                 }
                 longOnlyHint={toggles.autoSetup && market === "IDX"}
                 longOnlyWait={longOnlyWait ? LONG_ONLY_WAIT_TEXT : undefined}
-                cycle={cyclePill}
+                cycleHud={cycleHud.length > 0 ? cycleHud : undefined}
                 mtf={
                   toggles.autoSetup && htf && activeSetup
                     ? alignment && htfBias
@@ -541,6 +571,9 @@ export function SuperchartView({ market, symbol, asset, interval, onIntervalChan
                     : undefined
                 }
               />
+              {cycleMapActive && fullCycleMap && (
+                <CycleOverlay engine={engine} bars={chartBars} map={fullCycleMap} layers={chart.cycleLayers} syncKey={overlaySyncKey} />
+              )}
               {/* Di bawah DrawingOverlay: alat gambar tetap prioritas saat mode gambar aktif. */}
               <SetupOverlay
                 engine={engine}

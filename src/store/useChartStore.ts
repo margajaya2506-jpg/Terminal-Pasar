@@ -55,6 +55,12 @@ interface ChartState {
   /** Fitur Kejora Quant di chart (dipakai toolbar, chip legend, dan modal Indicators). */
   coneEnabled: boolean;
   autoSetupEnabled: boolean;
+  /** Full Cycle Map (DCL · HCL · WCL · 4YCL) di 1D/1W; default mati agar tampilan tetap bersih. */
+  cycleMapEnabled: boolean;
+  cycleLayers: CycleLayerState;
+  toggleCycleMap: () => void;
+  setCycleMapEnabled: (on: boolean) => void;
+  toggleCycleLayer: (layer: CycleLayerKey) => void;
   /** Gaya Auto Setup: AUTO mengikuti timeframe chart. */
   setupMode: SetupModeOverride;
   /** Arah Auto Setup: AUTO = bias lokal, LONG/SHORT = override manual. */
@@ -89,6 +95,9 @@ interface ChartState {
 }
 
 export type ChartFeature = "cone" | "autoSetup";
+export type CycleLayerKey = "dcl" | "wcl" | "fourYear";
+export type CycleLayerState = Record<CycleLayerKey, boolean>;
+export const DEFAULT_CYCLE_LAYERS: CycleLayerState = { dcl: true, wcl: true, fourYear: true };
 const FEATURE_FIELD = { cone: "coneEnabled", autoSetup: "autoSetupEnabled" } as const;
 
 /** Status on/off fitur chart dari state store. */
@@ -118,6 +127,12 @@ export const useChartStore = create<ChartState>()(
       autoScale: true,
       coneEnabled: false,
       autoSetupEnabled: false,
+      cycleMapEnabled: false,
+      cycleLayers: DEFAULT_CYCLE_LAYERS,
+      // Menyalakan peta siklus mengembalikan semua layer ke aktif.
+      toggleCycleMap: () => set((s) => (s.cycleMapEnabled ? { cycleMapEnabled: false } : { cycleMapEnabled: true, cycleLayers: DEFAULT_CYCLE_LAYERS })),
+      setCycleMapEnabled: (on) => set(on ? { cycleMapEnabled: true, cycleLayers: DEFAULT_CYCLE_LAYERS } : { cycleMapEnabled: false }),
+      toggleCycleLayer: (layer) => set((s) => ({ cycleLayers: { ...s.cycleLayers, [layer]: !s.cycleLayers[layer] } })),
       setupMode: "AUTO",
       setupBiasOverride: "AUTO",
       setSetupBiasOverride: (setupBiasOverride) => set({ setupBiasOverride }),
@@ -188,6 +203,8 @@ export const useChartStore = create<ChartState>()(
         favoriteIndicators: s.favoriteIndicators,
         coneEnabled: s.coneEnabled,
         autoSetupEnabled: s.autoSetupEnabled,
+        cycleMapEnabled: s.cycleMapEnabled,
+        cycleLayers: s.cycleLayers,
         setupMode: s.setupMode,
         setupBiasOverride: s.setupBiasOverride,
         lockedSetups: s.lockedSetups,

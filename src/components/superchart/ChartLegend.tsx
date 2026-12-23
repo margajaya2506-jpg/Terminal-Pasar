@@ -48,14 +48,14 @@ interface ChartLegendProps {
   longOnlyHint?: boolean;
   /** Teks HUD saat bias otomatis SHORT di saham BEI: kotak posisi tidak digambar. */
   longOnlyWait?: string;
-  /** Pill Cycle Window (DCL/WCL) saat DSS aktif di 1D/1W. */
-  cycle?: { text: string; title: string; phase: string; alert: boolean };
+  /** HUD Multi-Cycle (DCL · WCL · 4YCL) di 1D/1W. */
+  cycleHud?: { key: string; text: string; title: string; alert: boolean }[];
   /** Tombol Kunci Rencana + status live terhadap rencana terkunci. */
   setupLock?: { locked: boolean; disabled?: boolean; title: string; onToggle: () => void; progress?: SetupProgress | null };
 }
 
 /** Legend mengambang kiri atas: SYMBOL · INTERVAL, status, OHLCV & %Chg (ikut crosshair), chip aktif. */
-export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay, setupMode, setupBias, mtf, decision, longOnlyHint, longOnlyWait, cycle, setupLock }: ChartLegendProps) {
+export function ChartLegend({ symbol, interval, decimals, status, loading, bar, prevClose, chips, streaming, historyLoading, historyNote, replay, setupMode, setupBias, mtf, decision, longOnlyHint, longOnlyWait, cycleHud, setupLock }: ChartLegendProps) {
   const fmt = (v: number) => formatPrice({ decimals }, v);
   const chg = bar && prevClose ? ((bar.close - prevClose) / prevClose) * 100 : null;
   return (
@@ -77,19 +77,6 @@ export function ChartLegend({ symbol, interval, decimals, status, loading, bar, 
         {replay && (
           <span data-testid="replay-badge">
             <Badge tone="warn">REPLAY</Badge>
-          </span>
-        )}
-        {cycle && (
-          <span
-            title={cycle.title}
-            data-testid="cycle-pill"
-            data-phase={cycle.phase}
-            className={cn(
-              "num pointer-events-auto cursor-help rounded-sm border px-1.5 py-px text-[10px]",
-              cycle.alert ? "border-accent bg-accent-soft font-semibold text-accent" : "border-line bg-panel/90 text-muted",
-            )}
-          >
-            {cycle.text}
           </span>
         )}
         {loading && <span className="text-subtle">memuat…</span>}
@@ -115,6 +102,24 @@ export function ChartLegend({ symbol, interval, decimals, status, loading, bar, 
         </div>
       ) : (
         !loading && <div className="text-subtle">Tidak ada data untuk rentang ini.</div>
+      )}
+      {cycleHud && cycleHud.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1" data-testid="cycle-hud">
+          {cycleHud.map((p) => (
+            <span
+              key={p.key}
+              title={p.title}
+              data-testid={`cycle-pill-${p.key}`}
+              data-alert={p.alert ? "true" : "false"}
+              className={cn(
+                "num pointer-events-auto cursor-help rounded-sm border px-1.5 py-px text-[10px]",
+                p.alert ? "border-accent bg-accent-soft font-semibold text-accent" : "border-line bg-panel/90 text-muted",
+              )}
+            >
+              {p.text}
+            </span>
+          ))}
+        </div>
       )}
       {(setupMode || setupBias || mtf) && (
         <div className="pointer-events-auto flex flex-wrap items-center gap-1">

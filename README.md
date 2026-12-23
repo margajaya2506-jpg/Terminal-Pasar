@@ -392,6 +392,27 @@ Cycle low terakhir = swing low terkonfirmasi (5 bar kiri, 3 bar kanan) saat DSS 
 jendela minimum sebelumnya; bila belum ada, dipakai low terdalam dalam 1,5× jendela maksimum yang sudah memantul.
 Semua hanya memakai bar s.d. bar terakhir.
 
+### Full Cycle Map v1.3 (`analyzeFullCycleMap`, `CycleOverlay.tsx`)
+
+Tombol **Cycles** di toolbar (di samping Auto Setup, hanya 1D & 1W; di intraday tombolnya nonaktif) menyalakan peta
+siklus di main pane, dengan chip layer **DCL**, **WCL**, dan **4YCL**. Overlay `pointer-events-none` dan hanya sebesar
+pane harga, jadi sub-pane RSI/MACD/DSS tidak tertutup.
+
+- **DCL & HCL (1D):** semua Daily Cycle Low historis (swing low 5/3 saat DSS ≤ 30, jarak minimum 28 bar), badge biru
+  `DCL` dengan durasi siklus (mis. `45d`), Half Cycle Low (low minor 22–38 bar setelah DCL), dan kotak proyeksi DCL
+  berikutnya (bar 35–65 sejak DCL terakhir).
+- **WCL (1D & 1W):** di 1D bar harian diagregasi ke candle mingguan (Senin–Minggu) tanpa fetch tambahan, lalu DSS
+  mingguan dipakai untuk menandai Weekly Cycle Low (jarak minimum 18 minggu). Pita kuning-emas untuk WCL historis dan
+  pita putus-putus untuk jendela berikutnya (minggu ke-28–32, extended s.d. 34).
+- **4YCL (1D & 1W):** crypto memakai jangkar Bitcoin 2015-01-14, 2018-12-15, 2022-11-21 yang diulang tiap ~1.460 hari;
+  aset lain memakai major low terdeteksi (low terendah, jendela ~180–220 minggu). Shading hijau untuk fase Bull ~3 tahun,
+  merah untuk Bear ~1 tahun; WCL dalam ±16 minggu dari target 4YCL diberi badge `4YCL`.
+- **HUD Multi-Cycle:** `DCL · Bar 32/35–65`, `WCL · Mgg 29/28–34`, dan `4Y · Bear · Sisa ~12h` atau `4Y · Zona Bottom`,
+  dengan tooltip status DSS harian/mingguan. HUD juga tampil saat indikator DSS aktif di 1D/1W.
+
+Semua deteksi hanya memakai bar yang tampil (Bar Replay ikut), dan proyeksi siklus serta batas fase 4 tahun adalah
+**estimasi siklikal edukatif, bukan sinyal pasti**.
+
 ### Mode Pasar IHSG (`src/lib/quant/marketRegime.ts`)
 
 Dari OHLC harian 1Y `^JKSE` (registry `INDEX:COMPOSITE`): CRASH bila drawdown dari high 60 hari > 14% atau turun > 7%
